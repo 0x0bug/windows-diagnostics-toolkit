@@ -1,4 +1,4 @@
-# Usage Guide
+# Windows Diagnostics Toolkit (WDT) Usage Guide
 
 This guide covers the interactive TUI, command-line mode, standalone modules, report behavior, Privacy Mode, and common troubleshooting cases for Windows Diagnostics Toolkit.
 
@@ -189,6 +189,23 @@ cd windows-diagnostics-toolkit
 ```
 
 No installation step is required.
+
+### Manual download and verification
+
+If you prefer not to execute a downloaded bootstrap, use the pinned GitHub prerelease archive and checksum:
+
+1. Download the [release ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip) and its [SHA-256 checksum](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip.sha256) from GitHub Releases.
+2. In the directory containing both files, compute the archive hash and display the published checksum:
+
+```powershell
+Get-FileHash .\windows-diagnostics-toolkit-v0.2.0-beta.3.zip -Algorithm SHA256
+Get-Content .\windows-diagnostics-toolkit-v0.2.0-beta.3.zip.sha256
+```
+
+3. Compare the SHA-256 hex values (case-insensitive). If they differ, stop. A matching checksum checks file integrity but does not independently establish who produced the archive.
+4. Extract the verified archive, open PowerShell in its directory, and run `.\Invoke-WindowsDiagnostics.ps1`. The executable script and diagnostic modules require no installation.
+
+For examples of collecting evidence before changing Windows settings, see the [official Windows troubleshooting guides](https://wdt.digital/cases/) and [sample Windows support report](https://wdt.digital/sample-report/).
 
 ## Interactive TUI
 
