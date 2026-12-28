@@ -422,7 +422,7 @@ $entrypointTokens = $null
 $entrypointErrors = $null
 $entrypointAst = [System.Management.Automation.Language.Parser]::ParseFile($entrypointPath, [ref]$entrypointTokens, [ref]$entrypointErrors)
 Assert-Equal -Expected 0 -Actual @($entrypointErrors).Count -Message 'Entrypoint did not parse for report hardening tests.'
-foreach ($functionName in @('Add-MarkdownSection', 'ConvertTo-MarkdownInlineText')) {
+foreach ($functionName in @('Add-MarkdownSection', 'ConvertTo-MarkdownInlineText', 'Add-TextFindingsSummary', 'Add-MarkdownFindingsSummary')) {
     $definition = $entrypointAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName }, $true)
     Assert-True -Condition ($null -ne $definition) -Message "Missing report hardening function: $functionName"
     . ([scriptblock]::Create($definition.Extent.Text))
@@ -499,4 +499,22 @@ if ($partialResult.ExitCode -ne 0 -or $partialResult.Findings.Count -ne 1 -or
     $partialResult.Findings[0].Code -ne 'MODULE_OUTPUT_INCOMPLETE' -or $partialResult.Findings[0].Severity -ne 'WARN') {
     throw 'Incomplete output must be visible without changing a successful exit to a process failure.'
 }
+# Reviewed next checks must never alter report status or the marker/schema.
+$knownCodes=@('SECURITY_FIREWALL_PROFILE_DISABLED','SECURITY_SECURE_BOOT_DISABLED','SECURITY_TPM_NOT_READY','SECURITY_BITLOCKER_NOT_PROTECTED','TIME_SOURCE_LOCAL_CLOCK','WINDOWS_UPDATE_INSTALL_FAILURE','WINDOWS_UPDATE_DOWNLOAD_FAILURE','EVENT_WHEA_HARDWARE_ERROR','SYSTEM_PNP_PROBLEM_DEVICE')
+foreach ($knownCode in $knownCodes) {
+    Assert-True (-not [string]::IsNullOrWhiteSpace((Get-WdtFindingNextCheck -Code $knownCode))) "Missing reviewed hint for $knownCode."
+}
+Assert-True ($null -eq (Get-WdtFindingNextCheck -Code 'TEST_WARNING')) 'Unreviewed finding codes must not fabricate a hint.'
+$hintMarker=ConvertTo-WdtFindingMarker -Severity WARN -Code 'TIME_SOURCE_LOCAL_CLOCK' -Message 'Fixture warning.'
+$hintResult=Resolve-WdtDiagnosticResult -Result (New-TestDiagnosticResult -Title 'Time module' -OutputLines @($hintMarker))
+$hintSummary=Get-WdtFindingsSummary @($hintResult,$warningResult,$okResult)
+$txtLines=New-Object 'System.Collections.Generic.List[string]'
+$mdLines=New-Object 'System.Collections.Generic.List[string]'
+Add-TextFindingsSummary -Lines $txtLines -Summary $hintSummary
+Add-MarkdownFindingsSummary -Lines $mdLines -Summary $hintSummary
+Assert-Equal 1 ([regex]::Matches(($txtLines -join "`n"),'Next check:').Count) 'TXT must show a next check only for reviewed codes, never generic warnings or OK.'
+Assert-Equal 1 ([regex]::Matches(($mdLines -join "`n"),'Next check:').Count) 'Markdown must show the same reviewed next check.'
+Assert-True (($txtLines -join "`n").Contains('w32tm /query /status')) 'Next check must be the specific read-only follow-up.'
+Assert-Equal 2 $hintSummary.WarningCount 'Next checks must not create additional findings.'
+
 Write-Host 'Report common tests passed.'

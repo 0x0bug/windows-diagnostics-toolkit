@@ -50,7 +50,7 @@ function Get-EventErrorCodes {
     # Event messages often contain many hexadecimal values that are not error
     # codes (timestamps, fault offsets, handles, identifiers). Only accept
     # values explicitly labelled as an error/status/exception code.
-    $labelPattern = '(?:HRESULT|NTSTATUS|(?:error|exception|failure|status|return)\s+code|status|\u043A\u043E\u0434\s+(?:\u043E\u0448\u0438\u0431\u043A\u0438|\u0438\u0441\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u044F|\u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u044F|\u0441\u0431\u043E\u044F|\u0432\u043E\u0437\u0432\u0440\u0430\u0442\u0430))'
+    $labelPattern = '(?:HRESULT|NTSTATUS|(?:error|exception|failure|status|return)\s+code|status|\u043A\u043E\u0434\s+(?:\u043E\u0448\u0438\u0431\u043A\u0438|\u0438\u0441\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u044F|\u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u044F|\u0441\u0431\u043E\u044F|\u0432\u043E\u0437\u0432\u0440\u0430\u0442\u0430)|\b(?:error|\u043E\u0448\u0438\u0431\u043A[\u0430\u0438])\s*[:=]?\s*(?=0x[0-9A-F]))'
     $valuePattern = '(?<Code>0x[0-9A-F]{1,16}|-?\d+)'
     $regex = New-Object System.Text.RegularExpressions.Regex(
         ('(?i){0}\s*[:=]?\s*{1}' -f $labelPattern, $valuePattern)
@@ -317,6 +317,72 @@ function Read-HighSignalEvents {
     }
 }
 
+function Read-WheaEventContext {
+    param(
+        [Parameter(Mandatory = $true)][datetime]$StartTime,
+        [Nullable[datetime]]$EndTime = $null,
+        [int]$Limit = 20
+    )
+
+    # WHEA events are Windows-recorded hardware-error evidence, not proof
+    # of a failing component. Query independently of the general log cap.
+    # https://learn.microsoft.com/en-us/windows-hardware/drivers/whea/whea-hardware-error-events
+    try {
+        $filter = @{
+            LogName = 'System'
+            ProviderName = 'Microsoft-Windows-WHEA-Logger'
+            Level = @(1, 2, 3)
+            StartTime = $StartTime
+        }
+        if ($null -ne $EndTime) { $filter.EndTime = [datetime]$EndTime }
+        $rows = @(Get-WinEvent -FilterHashtable $filter -MaxEvents ($Limit + 1) -ErrorAction Stop)
+        $startUtc = ([datetimeoffset]$StartTime).UtcDateTime
+        $endUtc = if ($null -eq $EndTime) { $null } else { ([datetimeoffset]$EndTime).UtcDateTime }
+        $matching = @($rows | Where-Object {
+            $_.LogName -ieq 'System' -and $_.ProviderName -ieq 'Microsoft-Windows-WHEA-Logger' -and
+            $_.Level -in @(1, 2, 3) -and $null -ne $_.TimeCreated -and
+            ([datetimeoffset]$_.TimeCreated).UtcDateTime -ge $startUtc -and ($null -eq $endUtc -or ([datetimeoffset]$_.TimeCreated).UtcDateTime -lt $endUtc)
+        } | Sort-Object -Property TimeCreated -Descending)
+        return [pscustomobject]@{ Events = @($matching | Select-Object -First $Limit); Capped = ($rows.Count -gt $Limit); Error = $null }
+    }
+    catch {
+        if ($_.FullyQualifiedErrorId -like '*NoMatchingEventsFound*') {
+            return [pscustomobject]@{ Events = @(); Capped = $false; Error = $null }
+        }
+        return [pscustomobject]@{ Events = @(); Capped = $false; Error = $_.Exception.Message }
+    }
+}
+
+function Write-WheaEventContext {
+    param([Parameter(Mandatory = $true)]$Result)
+
+    Write-Section 'WHEA Hardware Error Events (Context)'
+    if ($null -ne $Result.Error) {
+        Write-Host ('Unavailable: {0}' -f (ConvertTo-OneLineMessage -Message $Result.Error))
+        return
+    }
+
+    $wheaEvents = @($Result.Events)
+    $coverage = if ($Result.Capped) { 'sample capped; older matches may be omitted' } else { 'query window' }
+    Write-Host ('Collected WHEA events: {0} ({1})' -f $wheaEvents.Count, $coverage)
+    if ($wheaEvents.Count -eq 0) {
+        Write-Host 'No matching WHEA events returned; this does not establish hardware health.'
+        return
+    }
+
+    $criticalOrError = @($wheaEvents | Where-Object { $_.Level -in @(1, 2) })
+    Write-Host ('Critical/error: {0}; warning: {1}' -f $criticalOrError.Count, @($wheaEvents | Where-Object { $_.Level -eq 3 }).Count)
+    foreach ($eventGroup in @($wheaEvents | Group-Object -Property Id, Level)) {
+        $latest = $eventGroup.Group[0]
+        Write-Host ('Event ID={0}; Level={1}; Count={2}; Last={3:o}' -f $latest.Id, $latest.Level, $eventGroup.Count, ([datetime]$latest.TimeCreated))
+    }
+    Write-Host 'Event levels are recorded evidence only; inspect the related event details before attributing a fault to hardware.'
+    if ($criticalOrError.Count -gt 0) {
+        $latestError = $criticalOrError[0]
+        Write-WdtFinding -Severity WARN -Code 'EVENT_WHEA_HARDWARE_ERROR' -Message 'Windows recorded a WHEA hardware-error event at critical or error level. The cause is not established.' -Evidence ('Collected={0}; LatestId={1}; LatestTime={2:o}; Coverage={3}' -f $criticalOrError.Count, $latestError.Id, ([datetime]$latestError.TimeCreated), $coverage)
+    }
+}
+
 Write-Host 'Windows Diagnostics Toolkit - Event Log Check'
 Write-Host 'Mode: read-only'
 
@@ -343,6 +409,7 @@ $logResults = foreach ($log in $logs) {
     Read-EventLog -LogName $log -StartTime $startTime -Levels $levels -EventLimit $MaxEvents -EndTime $dataEndTime
 }
 $signalResult = Read-HighSignalEvents -Cutoff $startTime -EndTime $dataEndTime
+$wheaResult = Read-WheaEventContext -StartTime $startTime -EndTime $dataEndTime
 
 $contextEvents = @(
     $logResults |
@@ -519,3 +586,6 @@ else {
         Write-Host ''
     }
 }
+
+# Supplementary context does not alter the structured snapshot or incident contract.
+Write-WheaEventContext -Result $wheaResult

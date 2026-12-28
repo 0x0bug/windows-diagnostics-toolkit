@@ -70,6 +70,32 @@ try {
 }
 finally { if (Test-Path -LiteralPath $legacyOutput) { Remove-Item -LiteralPath $legacyOutput -Recurse -Force } }
 
+# Exercise the changed modules together through the public quick-report path.
+# Real runner data may be unavailable; the report must still expose the
+# bounded sections, retain Privacy Mode and avoid creating diagnostic JSON.
+$practicalOutput = Join-Path $smokeTemporaryRoot ('wdt-practical-smoke-' + [guid]::NewGuid().ToString('N'))
+try {
+    & $entrypoint -Module System,Events,Services -PrivacyMode -ExportMarkdown -NoExternalNetworkTests -ModuleTimeoutSeconds 60 -OutputDirectory $practicalOutput
+    $practicalTxt = @(Get-ChildItem -LiteralPath $practicalOutput -Filter 'WindowsDiagnosticsReport-*.txt' -File)
+    $practicalMd = @(Get-ChildItem -LiteralPath $practicalOutput -Filter 'WindowsDiagnosticsReport-*.md' -File)
+    Assert-Equal 1 $practicalTxt.Count 'Practical diagnostics must create one TXT report.'
+    Assert-Equal 1 $practicalMd.Count 'Practical diagnostics must create one Markdown report.'
+    Assert-Equal 0 @(Get-ChildItem -LiteralPath $practicalOutput -Filter '*.json' -File).Count 'Ordinary practical diagnostics must not create JSON.'
+    foreach ($artifact in @($practicalTxt + $practicalMd)) {
+        $contents = Get-Content -LiteralPath $artifact.FullName -Raw
+        foreach ($section in @('Device Manager Problems (Context)', 'WHEA Hardware Error Events (Context)', 'Scheduled Task Results (Context)')) {
+            Assert-True ($contents.Contains($section)) "Practical report section missing: $section"
+        }
+        Assert-True ($contents -notmatch '@@WDT_FINDING@@[a-fA-F0-9]{32}:') 'Practical report leaked an internal finding marker.'
+    }
+}
+finally {
+    if (Test-Path -LiteralPath $practicalOutput) {
+        $resolvedPracticalOutput = Resolve-WdtSmokeCleanupPath -Path $practicalOutput -TemporaryRoot $smokeTemporaryRoot
+        Remove-Item -LiteralPath $resolvedPracticalOutput -Recurse -Force
+    }
+}
+
 $parallelOutput = Join-Path $smokeTemporaryRoot ('wdt-parallel-report-smoke-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $parallelOutput -Force | Out-Null
 $parallelProcesses = @()

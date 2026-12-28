@@ -244,6 +244,8 @@ function Add-TextFindingsSummary {
             $line += ' Evidence: {0}' -f $finding.Evidence
         }
 
+        $nextCheck = Get-WdtFindingNextCheck -Code $finding.Code
+        if (-not [string]::IsNullOrWhiteSpace($nextCheck)) { $line += ' Next check: {0}' -f $nextCheck }
         $Lines.Add($line)
     }
 }
@@ -279,6 +281,10 @@ function Add-MarkdownFindingsSummary {
             $line += ' Evidence: {0}' -f $evidence
         }
 
+        $nextCheck = Get-WdtFindingNextCheck -Code $finding.Code
+        if (-not [string]::IsNullOrWhiteSpace($nextCheck)) {
+            $line += ' **Next check:** {0}' -f (ConvertTo-MarkdownInlineText -Text $nextCheck)
+        }
         $Lines.Add($line)
     }
 }

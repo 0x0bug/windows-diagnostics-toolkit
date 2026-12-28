@@ -71,6 +71,62 @@ function Convert-CimDateTime {
     }
 }
 
+function Get-PnpProblemContext {
+    # Query only devices with nonzero ConfigManagerErrorCode; verify presence
+    # independently, and do not treat disabled or non-present entries as faults.
+    # https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pnpentity
+    try {
+        $rows = @(Get-CimInstance -ClassName Win32_PnPEntity -Filter 'Present = TRUE AND ConfigManagerErrorCode <> 0' -Property Name, Present, ConfigManagerErrorCode -ErrorAction Stop | Select-Object -First 101)
+    }
+    catch {
+        return [pscustomobject]@{ Problems = @(); OtherCount = 0; UnknownCount = 0; Capped = $false; Error = $_.Exception.Message }
+    }
+
+    $problems = New-Object System.Collections.Generic.List[object]
+    $otherCount = 0
+    $unknownCount = 0
+    foreach ($device in @($rows | Select-Object -First 100)) {
+        $code = if ([string]$device.ConfigManagerErrorCode -match '^\d+$') { [string]$device.ConfigManagerErrorCode -as [int] } else { $null }
+        if ($null -eq $code -or $device.Present -isnot [bool]) {
+            $unknownCount++
+            continue
+        }
+        if ($code -eq 0) { continue }
+        # A narrow set of Device Manager codes describes a current device or
+        # driver problem; skip other codes (disabled, absent, pending, etc.).
+        if (-not $device.Present -or $code -notin @(1, 10, 12, 28, 31, 37, 39, 43, 48, 52)) {
+            $otherCount++
+            continue
+        }
+        $name = if ([string]::IsNullOrWhiteSpace([string]$device.Name)) { 'Unknown device' } else { ([string]$device.Name -replace '\s+', ' ').Trim() }
+        $problems.Add([pscustomobject]@{ Name = $name; Code = $code })
+    }
+    return [pscustomobject]@{ Problems = @($problems.ToArray()); OtherCount = $otherCount; UnknownCount = $unknownCount; Capped = ($rows.Count -gt 100); Error = $null }
+}
+
+function Write-PnpProblemContext {
+    param([Parameter(Mandatory = $true)]$Result)
+
+    Write-Section 'Device Manager Problems (Context)'
+    if ($null -ne $Result.Error) {
+        Write-Host 'Device problem inventory: unavailable.'
+        return
+    }
+    $problems = @($Result.Problems)
+    $coverage = if ($Result.Capped) { 'sample capped; additional devices may not be shown' } else { 'query result' }
+    Write-Host ('Present devices with selected problem codes: {0} ({1})' -f $problems.Count, $coverage)
+    Write-Host ('Other returned nonzero results (context only): {0}; Unknown presence or code: {1}' -f $Result.OtherCount, $Result.UnknownCount)
+    if ($problems.Count -gt 0) {
+        $shown = @($problems | Select-Object -First 10)
+        foreach ($device in $shown) { Write-Host ('Device: {0}; Problem code: {1}' -f $device.Name, $device.Code) }
+        if ($problems.Count -gt $shown.Count) { Write-Host ('Showing {0} of {1} collected problem devices.' -f $shown.Count, $problems.Count) }
+        $codes = @($problems | ForEach-Object { $_.Code } | Sort-Object -Unique)
+        Write-WdtFinding -Severity WARN -Code 'SYSTEM_PNP_PROBLEM_DEVICE' -Message 'Windows reports problem codes for present Plug and Play devices.' -Evidence ('Collected devices={0}; Problem codes={1}; Coverage={2}' -f $problems.Count, ($codes -join ', '), $coverage)
+    }
+    else { Write-Host 'No selected problem codes confirmed for present devices in collected data.' }
+    Write-Host 'Disabled, absent and other contextual device states do not by themselves establish a fault.'
+}
+
 Write-Host 'Windows Diagnostics Toolkit - System Information'
 Write-Host 'Mode: read-only'
 
@@ -155,3 +211,6 @@ else {
     Write-Host 'System drive details: unavailable'
     Write-WdtFinding -Severity 'WARN' -Code 'SYSTEM_DRIVE_UNAVAILABLE' -Message 'System drive details are unavailable.' -Evidence 'Source: Win32_LogicalDisk'
 }
+
+# Display-only inventory: the System snapshot schema remains OS-version facts.
+Write-PnpProblemContext -Result (Get-PnpProblemContext)

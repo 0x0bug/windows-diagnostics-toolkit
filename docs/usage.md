@@ -400,13 +400,13 @@ Overall severity follows `ERROR` > `WARN` > `OK`.
 
 Finding severity does not determine the wrapper exit code. Module execution failures return a non-zero code. A requested snapshot or incident action also fails when its required machine-data protocol is missing or damaged, even if the child process exited successfully. Valid unavailable source data remains explicit and does not by itself mean execution failed. Invalid arguments and output read/write failures also fail the action. An ordinary text report can therefore have `Partial` captured output with a successful child exit; inspect completeness as well as the exit code.
 
-Internal finding protocol markers are removed before TXT and Markdown reports are written.
+Internal finding protocol markers are removed before TXT and Markdown reports are written. Selected reviewed findings also include a short read-only next check in the TXT and Markdown summary. These checks are suggestions for verifying evidence, not diagnoses or automatic repairs.
 
 ## Module reference
 
 ### System Information
 
-Collects operating system, CPU, memory, GPU, uptime, and system-drive information.
+Collects operating system, CPU, memory, GPU, uptime, and system-drive information. A bounded Device Manager context check reports selected nonzero problem codes for explicitly present devices (such as missing drivers or a device that cannot start). Disabled, absent, pending and unrecognized states do not independently create findings. Unknown or unavailable source data and capped results stay explicit. This additional text context does not extend the System snapshot schema.
 
 ```powershell
 .\Invoke-WindowsDiagnostics.ps1 -System
@@ -530,7 +530,7 @@ pwsh -NoProfile -File .\scripts\crash-hang-diagnostics.ps1 `
 
 Reads and groups recent Critical and Error events from the System and Application logs. Groups include provider, Event ID, level, count, first and last occurrence, and one representative message.
 
-The default lookback is 24 hours. An event's Critical or Error level alone does not create a finding; most events remain context. Findings come only from a small documented high-signal subset. An individual unavailable query remains context; `EVENT_LOG_ASSESSMENT_UNAVAILABLE` appears only when the System log, Application log, and high-signal query are all unavailable.
+The default lookback is 24 hours. An event's Critical or Error level alone does not create a finding; most events remain context. Findings come only from a small documented high-signal subset. An individual unavailable query remains context; `EVENT_LOG_ASSESSMENT_UNAVAILABLE` appears only when the System log, Application log, and high-signal query are all unavailable. A separate bounded WHEA query reports up to 20 recent Windows hardware-error events by Event ID and level; critical/error evidence can create a WARN, while warning-level events remain context. Event logs do not establish which physical component failed. The WHEA section is supplementary text, not an extension of the existing structured snapshot or incident schema.
 
 ```powershell
 .\Invoke-WindowsDiagnostics.ps1 -Events
@@ -541,7 +541,7 @@ pwsh -NoProfile -File .\scripts\event-log-check.ps1
 
 Checks service states, startup entries, and scheduled tasks. The main wrapper enables both optional inventories so the title matches the work performed. Startup entries include registry `Run` sources in both registry views plus the user and common Startup folders. Each row reports `State`, `State source`, `Source type`, `Location`, `Name`, and `Startup Command Line`. A registered entry is not necessarily active: only recognized `StartupApproved` records are reported as `Enabled` or `Disabled`; missing, malformed, inaccessible, or unknown records remain `Unknown` and do not create findings.
 
-`Auto + Stopped` alone is displayed as `Indeterminate`, because trigger-start, delayed, conditional, and intentionally idle services can be stopped normally. Pending states are suspicious context; findings require a stronger signal such as an actionable service exit code or the explicitly documented critical RPC service being disabled. Exit code `1077` (not started since boot) remains context. An unavailable core `Win32_Service` inventory creates `SERVICE_INVENTORY_UNAVAILABLE`; unavailable startup entries and scheduled tasks remain context.
+`Auto + Stopped` alone is displayed as `Indeterminate`, because trigger-start, delayed, conditional, and intentionally idle services can be stopped normally. Pending states are suspicious context; findings require a stronger signal such as an actionable service exit code or the explicitly documented critical RPC service being disabled. Exit code `1077` (not started since boot) remains context. An unavailable core `Win32_Service` inventory creates `SERVICE_INVENTORY_UNAVAILABLE`; unavailable startup entries and scheduled tasks remain context. Scheduled task results distinguish zero, not-yet-run (0x00041303), other documented lifecycle states, unknown results and nonzero results to review. Routine lifecycle entries are counted without listing every task; other nonzero results are retained as context, not automatically classified as a system fault.
 
 ```powershell
 .\Invoke-WindowsDiagnostics.ps1 -Services
