@@ -650,6 +650,25 @@ function ConvertTo-WdtFindingMarker {
     return (Get-WdtFindingPrefix -FindingNonce $FindingNonce) + ($payload | ConvertTo-Json -Compress)
 }
 
+function Get-WdtFindingNextCheck {
+    param([AllowEmptyString()][string]$Code)
+
+    # Static, read-only follow-up hints for reviewed high-signal findings.
+    # They do not alter the finding protocol, severity, or structured data.
+    switch ($Code) {
+        'SECURITY_FIREWALL_PROFILE_DISABLED' { return 'Review the affected profiles with Get-NetFirewallProfile and check whether organizational policy explains the state.' }
+        'SECURITY_SECURE_BOOT_DISABLED' { return 'Check Secure Boot State in System Information (msinfo32); confirm whether this is expected for the machine.' }
+        'SECURITY_TPM_NOT_READY' { return 'Review TpmPresent and TpmReady in Get-Tpm or the Security processor page in Windows Security.' }
+        'SECURITY_BITLOCKER_NOT_PROTECTED' { return 'Check ProtectionStatus and VolumeStatus in Get-BitLockerVolume against the expected encryption policy.' }
+        'TIME_SOURCE_LOCAL_CLOCK' { return 'Run w32tm /query /status and review the current source and last successful synchronization.' }
+        'WINDOWS_UPDATE_INSTALL_FAILURE' { return 'Check Windows Update history for the update and timestamp in Evidence; verify whether a later attempt succeeded.' }
+        'WINDOWS_UPDATE_DOWNLOAD_FAILURE' { return 'Review the update and error in Windows Update history and verify whether a later download succeeded.' }
+        'EVENT_WHEA_HARDWARE_ERROR' { return 'Inspect the indicated WHEA-Logger event in Event Viewer; correlate its timestamp with the reported symptom.' }
+        'SYSTEM_PNP_PROBLEM_DEVICE' { return 'Open Device Manager and review the affected device Properties and Device status.' }
+        default { return $null }
+    }
+}
+
 function Write-WdtFinding {
     param(
         [Parameter(Mandatory = $true)]

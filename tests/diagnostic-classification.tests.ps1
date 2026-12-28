@@ -468,4 +468,152 @@ $storageSource = Get-Content -LiteralPath (Join-Path $repositoryRoot 'modules\di
 Assert-True ($storageSource.Contains('Data availability:')) 'Storage availability wording is missing.'
 Assert-True (-not $storageSource.Contains('Completeness: Partial')) 'Storage must not redefine execution completeness.'
 
+# Practical ordinary-report regressions (synthetic data only).
+$localizedUpdateText = '"\u041E\u0448\u0438\u0431\u043A\u0430 \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u043A\u0438: \u0438\u0437-\u0437\u0430 \u043E\u0448\u0438\u0431\u043A\u0438 0x80073d02: Fixture.Update."' | ConvertFrom-Json
+Assert-Equal '0x80073D02' @(Get-EventErrorCodes $localizedUpdateText)[0] 'Localized update failure with error but no explicit code label must be parsed.'
+Assert-Equal '0x80070005' @(Get-EventErrorCodes 'Update failed with error 0x80070005.')[0] 'An English error HRESULT without a code label must be parsed.'
+Assert-Equal 0 @(Get-EventErrorCodes 'Error details 0x1234; terror 0x4321; error 15.').Count 'Do not extract unlabelled metadata or generic decimal text.'
+
+Import-TestFunctions $eventsScript @('Read-WheaEventContext','Write-WheaEventContext','Write-Section')
+$wheaContext = & {
+    $fixtureNow=Get-Date
+    function Get-WinEvent {
+        [CmdletBinding()]
+        param([hashtable]$FilterHashtable, [int]$MaxEvents)
+        Assert-Equal 'Microsoft-Windows-WHEA-Logger' $FilterHashtable.ProviderName 'The hardware error lookup must be scoped by provider.'
+        Assert-Equal 3 $MaxEvents 'Read at most limit + 1 events to detect a cap.'
+        @(1,2,3) | ForEach-Object {
+            [pscustomobject]@{ ProviderName='Microsoft-Windows-WHEA-Logger'; Id=19; Level=3; LogName='System'; TimeCreated=$fixtureNow.AddMinutes(-$_) }
+        }
+    }
+    Read-WheaEventContext -StartTime $fixtureNow.AddHours(-1) -Limit 2
+}
+Assert-True $wheaContext.Capped 'WHEA cap must be explicit.'
+Assert-Equal 2 @($wheaContext.Events).Count 'WHEA report must retain only the requested bounded sample.'
+$wheaUnavailable = & {
+    function Get-WinEvent { throw 'Fixture WHEA source unavailable.' }
+    Read-WheaEventContext -StartTime (Get-Date).AddHours(-1)
+}
+Assert-True ($null -ne $wheaUnavailable.Error) 'Missing WHEA source must not look like a healthy empty inventory.'
+$wheaEmpty = & {
+    function Get-WinEvent { }
+    Read-WheaEventContext -StartTime (Get-Date).AddHours(-1)
+}
+Assert-Equal 0 @($wheaEmpty.Events).Count 'Available source with no events must be empty.'
+Assert-True ($null -eq $wheaEmpty.Error -and -not $wheaEmpty.Capped) 'An empty WHEA query must not invent a source failure.'
+
+$wheaModuleText = @(& {
+    $fixtureNow=Get-Date
+    function Get-WinEvent {
+        [CmdletBinding()] param([hashtable]$FilterHashtable,[int]$MaxEvents)
+        if ($FilterHashtable.ProviderName -eq 'Microsoft-Windows-WHEA-Logger') {
+            @(
+                [pscustomobject]@{ProviderName='Microsoft-Windows-WHEA-Logger'; Id=18; Level=2; LogName='System'; TimeCreated=$fixtureNow.AddMinutes(-5); RecordId=43; Message='Fixture WHEA error'},
+                [pscustomobject]@{ProviderName='Fixture-Other'; Id=18; Level=2; LogName='System'; TimeCreated=$fixtureNow.AddMinutes(-5); RecordId=44; Message='Not WHEA'},
+                [pscustomobject]@{ProviderName='Microsoft-Windows-WHEA-Logger'; Id=19; Level=3; LogName='System'; TimeCreated=$fixtureNow.AddMinutes(-6); RecordId=45; Message='Fixture WHEA context'}
+            )
+        }
+    }
+    $savedProtocol=$env:WDT_FINDING_PROTOCOL
+    try { $env:WDT_FINDING_PROTOCOL='1'; & $eventsScript -SinceHours 1 }
+    finally { $env:WDT_FINDING_PROTOCOL=$savedProtocol }
+} 6>&1 | ForEach-Object { [string]$_ }) -join "`n"
+Assert-True ($wheaModuleText.Contains('EVENT_WHEA_HARDWARE_ERROR')) 'A recent WHEA critical/error event must be visible as a signal, not a component diagnosis.'
+Assert-True ($wheaModuleText.Contains('Critical/error: 1; warning: 1')) 'WHEA context must keep warning-level events separate and ignore unrelated providers.'
+Assert-True (-not $wheaModuleText.Contains('Fixture-Other')) 'Unrelated providers must not appear in WHEA context.'
+
+Import-TestFunctions $servicesScript @('Get-ScheduledTaskResultContext')
+Assert-Equal 'NeverRun' (Get-ScheduledTaskResultContext 267011).Category '0x41303 means not yet run, not a failed task.'
+Assert-Equal 'Context' (Get-ScheduledTaskResultContext 267009).Category 'Running status is lifecycle context.'
+Assert-Equal 'Context' (Get-ScheduledTaskResultContext -2147216609).Category 'Signed already-running HRESULT is contextual.'
+Assert-Equal '0x8004131F' (Get-ScheduledTaskResultContext -2147216609).Hex 'Signed HRESULT must normalize to the unsigned hexadecimal representation.'
+Assert-Equal 'Context' (Get-ScheduledTaskResultContext (2147750687L)).Category 'Unsigned already-running HRESULT is also contextual.'
+Assert-Equal 'Review' (Get-ScheduledTaskResultContext 267035).Category 'Some triggers failed must remain visible for review.'
+Assert-Equal 'Review' (Get-ScheduledTaskResultContext 1).Category 'Unknown nonzero application result must remain visible for review.'
+Assert-Equal 'Zero' (Get-ScheduledTaskResultContext 0).Category 'Zero is not a failure.'
+Assert-Equal 'Unknown' (Get-ScheduledTaskResultContext $null).Category 'Missing last result is not zero.'
+
+$taskReport = @(& {
+    function Get-CimInstance {
+        [CmdletBinding()] param([string]$ClassName)
+        [pscustomobject]@{Name='FixtureService'; DisplayName='Fixture'; State='Running'; StartMode='Auto'; ExitCode=0; ProcessId=0}
+    }
+    function Get-ScheduledTask {
+        [CmdletBinding()] param()
+        foreach ($taskName in @('NeverRun1','NeverRun2','NeverRun3','FixtureTask','FixtureUnknown','FixtureContext','FixtureZero','FixtureUnavailable')) {
+            [pscustomobject]@{ TaskName=$taskName; TaskPath='\'; State='Ready' }
+        }
+    }
+    function Get-ScheduledTaskInfo {
+        [CmdletBinding()] param([string]$TaskName, [string]$TaskPath)
+        if ($TaskName -eq 'FixtureUnavailable') { throw 'Fixture task info unavailable.' }
+        $result = switch -Wildcard ($TaskName) {
+            'NeverRun*' { 267011 }
+            'FixtureContext' { 267009 }
+            'FixtureZero' { 0 }
+            'FixtureUnknown' { $null }
+            default { 1 }
+        }
+        [pscustomobject]@{ LastRunTime=(Get-Date); LastTaskResult=$result; NextRunTime=(Get-Date).AddDays(1) }
+    }
+    $savedProtocol=$env:WDT_FINDING_PROTOCOL
+    try { $env:WDT_FINDING_PROTOCOL='1'; & $servicesScript -IncludeScheduledTasks -MaxItems 2 }
+    finally { $env:WDT_FINDING_PROTOCOL=$savedProtocol }
+} 6>&1 | ForEach-Object { [string]$_ }) -join "`n"
+Assert-True ($taskReport.Contains('Not yet run (0x00041303)     : 3')) 'Never-run task results must be counted.'
+Assert-True ($taskReport.Contains('Other lifecycle context      : 1')) 'Lifecycle states must be counted separately.'
+Assert-True ($taskReport.Contains('Task info unavailable        : 1')) 'Missing task sources must be counted.'
+Assert-True ($taskReport.Contains('Nonzero results to review    : 1')) 'Other nonzero results must remain visible.'
+Assert-True ($taskReport.Contains('Unknown last result          : 1')) 'Missing result must remain unknown.'
+Assert-True ($taskReport.Contains('TaskName      : FixtureTask')) 'Actual review item must not be crowded out by context.'
+Assert-True ($taskReport.Contains('TaskName      : FixtureUnknown')) 'Unknown results must remain visible.'
+Assert-True (-not ($taskReport -match 'TaskName\s*:\s*NeverRun')) 'Never-run tasks must not flood the report detail section.'
+Assert-True (-not $taskReport.Contains('@@WDT_FINDING@@')) 'Scheduled task results remain context without a confirmed service problem.'
+
+$systemScript = Join-Path $repositoryRoot 'modules\system\diagnostic.ps1'
+Import-TestFunctions $systemScript @('Get-PnpProblemContext','Write-PnpProblemContext','Write-Section')
+$pnp = & {
+    function Get-CimInstance {
+        [CmdletBinding()] param([string]$ClassName,[string]$Filter,[string[]]$Property)
+        Assert-Equal 'Win32_PnPEntity' $ClassName 'Read only the PnP inventory.'
+        Assert-True ($Filter -match 'Present = TRUE' -and $Filter -match 'ConfigManagerErrorCode <> 0') 'Exclude routine healthy and non-present inventory in the query.'
+        @(
+            [pscustomobject]@{Name='FixtureProblem'; Present=$true; ConfigManagerErrorCode=28},
+            [pscustomobject]@{Name='FixtureDisabled'; Present=$true; ConfigManagerErrorCode=22},
+            [pscustomobject]@{Name='FixturePhantom'; Present=$false; ConfigManagerErrorCode=43},
+            [pscustomobject]@{Name='FixturePending'; Present=$true; ConfigManagerErrorCode=14},
+            [pscustomobject]@{Name='FixtureUnknownPresence'; Present=$null; ConfigManagerErrorCode=43},
+            [pscustomobject]@{Name='FixtureUnknownCode'; Present=$true; ConfigManagerErrorCode=$null}
+        )
+    }
+    Get-PnpProblemContext
+}
+Assert-Equal 1 @($pnp.Problems).Count 'Only a present device with selected problem code must be a problem.'
+Assert-Equal 'FixtureProblem' $pnp.Problems[0].Name 'The correct device must be retained.'
+Assert-Equal 3 $pnp.OtherCount 'Disabled, phantom, or pending state remains contextual.'
+Assert-Equal 2 $pnp.UnknownCount 'Missing evidence must remain unknown.'
+$pnpUnavailable = & {
+    function Get-CimInstance { throw 'Fixture PnP unavailable.' }
+    Get-PnpProblemContext
+}
+Assert-True ($null -ne $pnpUnavailable.Error) 'PnP source failure must be distinguishable from no problems.'
+$pnpCapped = & {
+    function Get-CimInstance {
+        1..105 | ForEach-Object { [pscustomobject]@{Name=('Fixture'+$_); Present=$true; ConfigManagerErrorCode=10} }
+    }
+    Get-PnpProblemContext
+}
+Assert-True $pnpCapped.Capped 'A PnP inventory reaching its cap must disclose the bound.'
+Assert-Equal 100 @($pnpCapped.Problems).Count 'The PnP inventory must be bounded.'
+$pnpText = @(& {
+    $savedProtocol=$env:WDT_FINDING_PROTOCOL
+    try {
+        $env:WDT_FINDING_PROTOCOL='1'
+        Write-PnpProblemContext -Result $pnp
+    }
+    finally { $env:WDT_FINDING_PROTOCOL=$savedProtocol }
+} 6>&1 | ForEach-Object { [string]$_ }) -join "`n"
+Assert-True ($pnpText.Contains('SYSTEM_PNP_PROBLEM_DEVICE')) 'A confirmed PnP issue must produce a WARN.'
+Assert-True (-not ($pnpText -match 'FixtureDisabled|FixturePhantom|FixtureUnknownPresence')) 'Contextual devices must not be rendered as problem rows.'
+
 Write-Host 'Diagnostic classification tests passed.'

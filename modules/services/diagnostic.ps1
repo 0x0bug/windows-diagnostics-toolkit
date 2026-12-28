@@ -382,6 +382,46 @@ function Write-StartupEntryRows {
     }
 }
 
+function Get-ScheduledTaskResultContext {
+    param($Result)
+
+    # LastTaskResult may be signed or unsigned. A nonzero value is not by
+    # itself proof of a fault; many Task Scheduler HRESULTs describe lifecycle.
+    # https://learn.microsoft.com/en-us/windows/win32/taskschd/task-scheduler-error-and-success-constants
+    $number = if ([string]$Result -match '^-?\d+$') { [string]$Result -as [long] } else { $null }
+    if ($null -eq $number -or $number -lt -2147483648L -or $number -gt 4294967295L) {
+        return [pscustomobject]@{ Category = 'Unknown'; Hex = 'Unknown'; Description = 'No valid last result available' }
+    }
+    if ($number -lt 0) { $number += 4294967296L }
+    $hex = '0x{0:X8}' -f $number
+    $description = switch ($hex) {
+        '0x00041300' { 'Ready' }
+        '0x00041301' { 'Running' }
+        '0x00041302' { 'Disabled' }
+        '0x00041303' { 'Not yet run' }
+        '0x00041304' { 'No more scheduled runs' }
+        '0x00041306' { 'Terminated by user' }
+        '0x00041308' { 'Event trigger' }
+        '0x00041325' { 'Queued' }
+        '0x8004131F' { 'Already running' }
+        '0x80041320' { 'User not logged on' }
+        '0x80041324' { 'Task constraints prevented a run' }
+        '0x80041326' { 'Task disabled' }
+    }
+    if ($number -eq 0) { return [pscustomobject]@{ Category = 'Zero'; Hex = $hex; Description = 'Zero result' } }
+    if ($hex -eq '0x00041303') { return [pscustomobject]@{ Category = 'NeverRun'; Hex = $hex; Description = $description } }
+    if ($null -ne $description) { return [pscustomobject]@{ Category = 'Context'; Hex = $hex; Description = $description } }
+
+    $description = switch ($hex) {
+        '0x00041305' { 'Scheduling properties incomplete' }
+        '0x00041307' { 'No valid triggers' }
+        '0x0004131B' { 'Some triggers failed' }
+        '0x0004131C' { 'Possible batch logon issue' }
+        default { 'Nonzero result; interpretation depends on the task' }
+    }
+    return [pscustomobject]@{ Category = 'Review'; Hex = $hex; Description = $description }
+}
+
 function Get-ScheduledTaskInventory {
     $taskCommand = Get-Command -Name Get-ScheduledTask -ErrorAction SilentlyContinue
     $taskInfoCommand = Get-Command -Name Get-ScheduledTaskInfo -ErrorAction SilentlyContinue
@@ -411,16 +451,16 @@ function Get-ScheduledTaskInventory {
     foreach ($task in $scheduledTasks) {
         try {
             $taskInfo = Get-ScheduledTaskInfo -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction Stop
-            if ($taskInfo.LastTaskResult -ne 0) {
-                $tasks.Add([pscustomobject]@{
-                    TaskName       = $task.TaskName
-                    TaskPath       = $task.TaskPath
-                    State          = $task.State
-                    LastRunTime    = $taskInfo.LastRunTime
-                    LastTaskResult = $taskInfo.LastTaskResult
-                    NextRunTime    = $taskInfo.NextRunTime
-                })
-            }
+            $resultContext = Get-ScheduledTaskResultContext -Result $taskInfo.LastTaskResult
+            $tasks.Add([pscustomobject]@{
+                TaskName       = $task.TaskName
+                TaskPath       = $task.TaskPath
+                State          = $task.State
+                LastRunTime    = $taskInfo.LastRunTime
+                LastTaskResult = $taskInfo.LastTaskResult
+                NextRunTime    = $taskInfo.NextRunTime
+                ResultContext  = $resultContext
+            })
         }
         catch {
             $errors.Add([pscustomobject]@{
@@ -584,7 +624,7 @@ else {
     Write-StartupEntryRows -Inventory $startupInventory -Limit $MaxItems
 }
 
-Write-Section 'Scheduled Tasks With Non-Zero Last Result (Context)'
+Write-Section 'Scheduled Task Results (Context)'
 if (-not $IncludeScheduledTasks) {
     Write-Host 'Skipped. Use -IncludeScheduledTasks to include read-only scheduled task checks.'
 }
@@ -598,13 +638,28 @@ else {
         Write-Host ('Skipped because scheduled tasks are unavailable (context only): {0}' -f $taskInventory.Error)
     }
     else {
-        $tasks = @($taskInventory.Tasks | Sort-Object -Property TaskPath, TaskName)
-        $shownTasks = @($tasks | Select-Object -First $MaxItems)
+        $tasks = @($taskInventory.Tasks)
+        $reviewTasks = @($tasks | Where-Object { $_.ResultContext.Category -eq 'Review' } |
+            Sort-Object -Property @{ Expression = 'LastRunTime'; Descending = $true }, TaskPath, TaskName)
+        $unknownTasks = @($tasks | Where-Object { $_.ResultContext.Category -eq 'Unknown' } | Sort-Object -Property TaskPath, TaskName)
+        $zeroCount = @($tasks | Where-Object { $_.ResultContext.Category -eq 'Zero' }).Count
+        $neverRunCount = @($tasks | Where-Object { $_.ResultContext.Category -eq 'NeverRun' }).Count
+        $contextCount = @($tasks | Where-Object { $_.ResultContext.Category -eq 'Context' }).Count
+        Write-Host ('Task results collected       : {0}' -f $tasks.Count)
+        Write-Host ('Zero last result             : {0}' -f $zeroCount)
+        Write-Host ('Not yet run (0x00041303)     : {0}' -f $neverRunCount)
+        Write-Host ('Other lifecycle context      : {0}' -f $contextCount)
+        Write-Host ('Nonzero results to review    : {0}' -f $reviewTasks.Count)
+        Write-Host ('Unknown last result          : {0}' -f $unknownTasks.Count)
+        Write-Host ('Task info unavailable        : {0}' -f @($taskInventory.Errors).Count)
+        Write-Host 'Lifecycle states are counted without listing every task. A nonzero result is context, not a confirmed system fault.'
+        Write-Host ''
 
-        Write-ItemLimitNote -Shown $shownTasks.Count -Total $tasks.Count
-
+        $reviewOrUnknown = @($reviewTasks + $unknownTasks)
+        $shownTasks = @($reviewOrUnknown | Select-Object -First $MaxItems)
+        Write-ItemLimitNote -Shown $shownTasks.Count -Total $reviewOrUnknown.Count
         if ($shownTasks.Count -eq 0) {
-            Write-Host 'No scheduled tasks with non-zero LastTaskResult found.'
+            Write-Host 'No task results to review or unknown results in collected data.'
         }
         else {
             foreach ($task in $shownTasks) {
@@ -612,7 +667,8 @@ else {
                 Write-Host ('TaskPath      : {0}' -f $task.TaskPath)
                 Write-Host ('State         : {0}' -f $task.State)
                 Write-Host ('LastRunTime   : {0}' -f $task.LastRunTime)
-                Write-Host ('LastTaskResult: {0}' -f $task.LastTaskResult)
+                Write-Host ('LastTaskResult: {0} ({1})' -f $task.LastTaskResult, $task.ResultContext.Hex)
+                Write-Host ('Result context: {0}' -f $task.ResultContext.Description)
                 Write-Host ('NextRunTime   : {0}' -f $task.NextRunTime)
                 Write-Host ''
             }
