@@ -103,7 +103,7 @@ try {
         Assert-True (@($entries | Where-Object { $_.StartsWith($requiredDirectory, [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) "Archive is missing directory content: $requiredDirectory"
     }
 
-    foreach ($forbiddenDirectory in @('.git/', '.github/', 'tests/', 'site/', 'dist/', 'docs/superpowers/')) {
+    foreach ($forbiddenDirectory in @('.git/', '.github/', 'tests/', 'site/', 'dist/', 'docs/superpowers/', 'docs/translations/')) {
         Assert-Equal 0 @($entries | Where-Object { $_.StartsWith($forbiddenDirectory, [System.StringComparison]::OrdinalIgnoreCase) }).Count "Archive contains forbidden directory: $forbiddenDirectory"
     }
     Assert-Equal 0 @($entries | Where-Object { $_ -match '(^|/)(WindowsDiagnostics(?:Report|Comparison|Incident)-.*\.(txt|md)|WindowsDiagnosticsSnapshot-.*\.json|.*\.(tmp|temp))$' }).Count 'Archive contains generated reports, snapshots, or temporary files.'

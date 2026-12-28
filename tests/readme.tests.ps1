@@ -171,4 +171,34 @@ Assert-True (-not $usage.Contains('site/assets/')) 'Usage guide still references
 Assert-True ($usage.Contains('ASCII appears instead of the Unicode logo')) 'Usage guide is missing Unicode fallback troubleshooting.'
 Assert-True (-not $usage.Contains('## Real Co-Authored Commit')) 'Usage guide still contains contributor workflow content.'
 
+
+# README translations are published in GitHub only, not in the release ZIP.
+# Keep the selector public and absolute so the packaged English README works too.
+$supportedLocales = @('ru', 'de', 'es', 'fr', 'pt-br', 'zh-cn', 'ja')
+$translationsRoot = Join-Path $repositoryRoot 'docs\translations'
+foreach ($locale in $supportedLocales) {
+    $relativePath = "docs/translations/README.$locale.md"
+    $selectorTarget = "https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/$relativePath"
+    Assert-True ($readme.Contains("]($selectorTarget)")) "English README is missing the absolute $locale translation link."
+    $translationPath = Join-Path $repositoryRoot $relativePath
+    Assert-True (Test-Path -LiteralPath $translationPath -PathType Leaf) "README translation is missing: $locale"
+    $translation = Normalize-LineEndings -Text ([IO.File]::ReadAllText($translationPath))
+    Assert-True ($translation.Contains($bootstrapCommand)) "README translation $locale lost the original bootstrap."
+    Assert-True ($translation.Contains($commandLineWindowsPowerShellCommand)) "README translation $locale lost the Windows PowerShell command-line example."
+    Assert-True ($translation.Contains($releaseZipUrl) -and $translation.Contains($releaseChecksumUrl) -and $translation.Contains($releaseUrl)) "README translation $locale must link the pinned release and checksum."
+    Assert-True ($translation.IndexOf($bootstrapCommand) -lt $translation.IndexOf($releaseZipUrl)) "README translation $locale must keep the one-line bootstrap first."
+    Assert-True ($translation.Contains("https://wdt.digital/$locale/")) "README translation $locale is missing its localized website link."
+    Assert-True ($translation.Contains('(../../README.md)')) "README translation $locale is missing the English README link."
+    foreach ($otherLocale in $supportedLocales) {
+        if ($otherLocale -ne $locale) {
+            Assert-True ($translation.Contains("](README.$otherLocale.md)")) "README translation $locale is missing the $otherLocale language link."
+        }
+    }
+    foreach ($link in [regex]::Matches($translation, '\]\((?<target>[^)\r\n]+)\)')) {
+        $target = ($link.Groups['target'].Value -split '#', 2)[0]
+        if ([string]::IsNullOrWhiteSpace($target) -or $target -match '^(?:https?://|mailto:)') { continue }
+        Assert-True (Test-Path -LiteralPath (Join-Path $translationsRoot $target)) "Broken README translation link: $locale -> $target"
+    }
+}
+
 Write-Host 'README and documentation tests passed.'
