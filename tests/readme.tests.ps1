@@ -40,6 +40,9 @@ $usage = Normalize-LineEndings -Text (Get-Content -LiteralPath $usagePath -Raw)
 $bootstrapCommand = 'irm https://wdt.digital/run.ps1 | iex'
 $version = (Get-Content -LiteralPath (Join-Path $repositoryRoot 'VERSION') -Raw).Trim()
 $releaseUrl = "https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v$version"
+$releaseArchive = "windows-diagnostics-toolkit-v$version.zip"
+$releaseZipUrl = "https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v$version/$releaseArchive"
+$releaseChecksumUrl = "$releaseZipUrl.sha256"
 $badgeVersion = $version.Replace('-', '--')
 $inspectionCommand = Normalize-LineEndings -Text @'
 irm https://wdt.digital/run.ps1 -OutFile .\wdt-run.ps1
@@ -65,6 +68,11 @@ Assert-True ($readme.Contains('(docs/usage.md#installation)')) 'README does not 
 Assert-True ($usage.Contains($inspectionCommand)) 'Usage guide is missing the bootstrap inspection workflow.'
 Assert-True ($readme.Contains($releaseUrl)) "README is missing the v$version prerelease link."
 Assert-True ($usage.Contains($releaseUrl)) "Usage guide is missing the v$version prerelease link."
+Assert-True ($readme.Contains($releaseZipUrl) -and $readme.Contains($releaseChecksumUrl)) 'README is missing the pinned manual download and checksum links.'
+Assert-True ($usage.Contains($releaseZipUrl) -and $usage.Contains($releaseChecksumUrl)) 'Usage guide is missing the pinned manual download and checksum links.'
+Assert-True (($readme.IndexOf($bootstrapCommand) -ge 0) -and ($readme.IndexOf($bootstrapCommand) -lt $readme.IndexOf($releaseZipUrl))) 'README must keep the one-line bootstrap as the primary quick start.'
+Assert-True ($readme.Contains('(docs/usage.md#manual-download-and-verification)')) 'README is missing the manual verification guide link.'
+Assert-True ($usage.Contains('### Manual download and verification')) 'Usage guide is missing manual release verification.'
 Assert-True ($readme.Contains("https://img.shields.io/badge/release-v$badgeVersion-orange")) 'README release badge does not match the pinned prerelease.'
 Assert-True ($readme.Contains('SHA-256 verification protects the downloaded release ZIP, not `run.ps1`.')) 'README misstates the checksum trust boundary.'
 Assert-True ($usage.Contains('SHA-256 verification protects the downloaded release ZIP, not `run.ps1`.')) 'Usage guide misstates the checksum trust boundary.'
