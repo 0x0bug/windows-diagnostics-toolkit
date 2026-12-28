@@ -1,12 +1,14 @@
-# Windows Diagnostics Toolkit
+# Windows Diagnostics Toolkit (WDT)
 
 [![PowerShell Validation](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml/badge.svg)](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml)
 [![Release](https://img.shields.io/badge/release-v0.2.0--beta.3-orange)](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Read-only Windows diagnostics for PowerShell. WDT collects system state and recent failure evidence into a local support report, with a findings summary and optional Privacy Mode.
+Windows Diagnostics Toolkit (WDT) is a free, open-source, read-only PowerShell diagnostic tool for Windows 10 and 11. It collects system health, performance, network, security, Event Log and crash evidence into one local Windows support report, with a findings summary and optional Privacy Mode.
 
-[Website](https://wdt.digital/) · [Report example](docs/report-example.md) · [Report a problem](https://github.com/0x0bug/windows-diagnostics-toolkit/issues/new/choose)
+Designed for IT support, help desk and system administrators to troubleshoot Windows before changing system settings. No installation, third-party runtime dependencies, telemetry or report uploads.
+
+[Official website](https://wdt.digital/) · [Troubleshooting guides](https://wdt.digital/cases/) · [Sample Windows support report](https://wdt.digital/sample-report/) · [Report a problem](https://github.com/0x0bug/windows-diagnostics-toolkit/issues/new/choose)
 
 ## Quick start
 
@@ -18,7 +20,9 @@ irm https://wdt.digital/run.ps1 | iex
 
 The bootstrap downloads the fixed `v0.2.0-beta.3` release, verifies the ZIP's SHA-256, and runs it from a temporary folder without installation.
 
-SHA-256 verification protects the downloaded release ZIP, not `run.ps1`. Inspect the bootstrap first on sensitive systems; see [installation and source review](docs/usage.md#installation).
+**Trust boundary:** SHA-256 verification protects the downloaded release ZIP, not `run.ps1`. Inspect the bootstrap first on sensitive systems; see [installation and source review](docs/usage.md#installation).
+
+**Manual download and verification:** [Download ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip) · [SHA-256 checksum](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip.sha256) · [Release notes](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3). Compare the archive's SHA-256 with the published checksum before extracting it, then launch `Invoke-WindowsDiagnostics.ps1` from the extracted directory. See [manual download and verification](docs/usage.md#manual-download-and-verification).
 
 Running without switches opens the interactive TUI when terminal input is available. Recommended diagnostics, Privacy Mode, and Markdown export are enabled by default.
 
@@ -72,6 +76,7 @@ Findings and collection status are separate: a warning is not an execution failu
 | Guide | Contents |
 | --- | --- |
 | [Usage guide](docs/usage.md) | TUI controls, options, module reference and troubleshooting |
+| [Report example](docs/report-example.md) | Anonymized excerpts from the local TXT and Markdown reports |
 | [Built-in module authoring](docs/module-authoring.md) | Module manifests, data contracts and safety checks |
 | [Contributing](CONTRIBUTING.md) | Development, validation and pull requests |
 | [Security policy](SECURITY.md) | Trust boundaries, privacy and vulnerability reporting |
