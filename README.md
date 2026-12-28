@@ -1,5 +1,7 @@
 # Windows Diagnostics Toolkit (WDT)
 
+**Documentation:** English · [Русский](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.ru.md) · [Deutsch](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.de.md) · [Español](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.es.md) · [Français](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.fr.md) · [Português (Brasil)](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.pt-br.md) · [简体中文](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.zh-cn.md) · [日本語](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.ja.md)
+
 [![PowerShell Validation](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml/badge.svg)](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml)
 [![Release](https://img.shields.io/badge/release-v0.2.0--beta.3-orange)](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
