@@ -51,9 +51,11 @@ function Get-EventErrorCodes {
     # codes (timestamps, fault offsets, handles, identifiers). Only accept
     # values explicitly labelled as an error/status/exception code.
     $labelPattern = '(?:HRESULT|NTSTATUS|(?:error|exception|failure|status|return)\s+code|status|\u043A\u043E\u0434\s+(?:\u043E\u0448\u0438\u0431\u043A\u0438|\u0438\u0441\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u044F|\u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u044F|\u0441\u0431\u043E\u044F|\u0432\u043E\u0437\u0432\u0440\u0430\u0442\u0430)|\b(?:error|\u043E\u0448\u0438\u0431\u043A[\u0430\u0438])\s*[:=]?\s*(?=0x[0-9A-F]))'
-    $valuePattern = '(?<Code>0x[0-9A-F]{1,16}|-?\d+)'
+    # A malformed hex token must not fall through to a decimal zero or
+    # yield a valid-looking prefix. Allow ordinary sentence punctuation.
+    $valuePattern = '(?<Code>0x[0-9A-F]{1,16}|-?[0-9]+)(?!\w|\.[0-9])'
     $regex = New-Object System.Text.RegularExpressions.Regex(
-        ('(?i){0}\s*[:=]?\s*{1}' -f $labelPattern, $valuePattern)
+        ('(?i)\b{0}\s*[:=]?\s*{1}' -f $labelPattern, $valuePattern)
     )
 
     $seen = @{}
@@ -255,9 +257,12 @@ function Read-EventLog {
         }
         if ($null -ne $EndTime) { $filter.EndTime = [datetime]$EndTime }
 
+        # Request one extra record so an exact fit is not mistaken for truncation.
+        $rows = @(Get-WinEvent -FilterHashtable $filter -MaxEvents ($EventLimit + 1) -ErrorAction Stop)
         return [pscustomobject]@{
             LogName = $LogName
-            Events  = @(Get-WinEvent -FilterHashtable $filter -MaxEvents $EventLimit -ErrorAction Stop)
+            Events  = @($rows | Select-Object -First $EventLimit)
+            Capped  = $rows.Count -gt $EventLimit
             Error   = $null
         }
     }
@@ -266,6 +271,7 @@ function Read-EventLog {
             return [pscustomobject]@{
                 LogName = $LogName
                 Events  = @()
+                Capped  = $false
                 Error   = $null
             }
         }
@@ -273,53 +279,62 @@ function Read-EventLog {
         return [pscustomobject]@{
             LogName = $LogName
             Events  = @()
+            Capped  = $false
             Error   = $_.Exception.Message
         }
     }
 }
 
 function Read-HighSignalEvents {
-    param([Parameter(Mandatory = $true)][datetime]$Cutoff, [Nullable[datetime]]$EndTime = $null)
+    param(
+        [Parameter(Mandatory = $true)][datetime]$Cutoff,
+        [Nullable[datetime]]$EndTime = $null,
+        [int]$LimitPerId = 128
+    )
 
-    try {
-        $filter = @{
-                LogName   = 'System'
-                Id        = @(41, 55)
-                StartTime = $Cutoff
-        }
+    # Keep one frequent signal from consuming the other signal's budget.
+    $queries = @(
+        @{ Id = 41; Level = 1 }
+        @{ Id = 55; Level = 2 }
+    )
+    $signals = New-Object System.Collections.Generic.List[object]
+    $capped = New-Object System.Collections.Generic.List[int]
+    $failed = New-Object System.Collections.Generic.List[int]
+    foreach ($query in $queries) {
+        $filter = @{ LogName='System'; Id=$query.Id; Level=$query.Level; StartTime=$Cutoff }
         if ($null -ne $EndTime) { $filter.EndTime = [datetime]$EndTime }
-        $candidateEvents = @(Get-WinEvent -FilterHashtable $filter -ErrorAction Stop)
-
-        $signalEvents = @(
-            $candidateEvents |
-                Where-Object {
-                    $null -ne (Get-EventSignalRule -LogName ([string]$_.LogName) -ProviderName ([string]$_.ProviderName) -Id ([int]$_.Id) -Level ([int]$_.Level))
+        try {
+            $rows = @(Get-WinEvent -FilterHashtable $filter -MaxEvents ($LimitPerId + 1) -ErrorAction Stop)
+            if ($rows.Count -gt $LimitPerId) { $capped.Add($query.Id) }
+            foreach ($row in @($rows | Select-Object -First $LimitPerId)) {
+                if ($row.Id -ne $query.Id) { continue }
+                if ($null -ne (Get-EventSignalRule -LogName ([string]$row.LogName) -ProviderName ([string]$row.ProviderName) -Id ([int]$row.Id) -Level ([int]$row.Level))) {
+                    $signals.Add($row)
                 }
-        )
-
-        return [pscustomobject]@{
-            Events = $signalEvents
-            Error  = $null
-        }
-    }
-    catch {
-        if ($_.FullyQualifiedErrorId -like '*NoMatchingEventsFound*') {
-            return [pscustomobject]@{
-                Events = @()
-                Error  = $null
             }
         }
-
-        return [pscustomobject]@{
-            Events = @()
-            Error  = $_.Exception.Message
+        catch {
+            if ($_.FullyQualifiedErrorId -notlike '*NoMatchingEventsFound*') { $failed.Add($query.Id) }
         }
+    }
+
+    $availability = if ($failed.Count -eq $queries.Count) { 'Unavailable' }
+        elseif ($failed.Count -gt 0 -or $capped.Count -gt 0) { 'Partial' }
+        else { 'Available' }
+    return [pscustomobject]@{
+        Events       = $signals.ToArray()
+        Availability = $availability
+        Error        = if ($failed.Count) { 'Unavailable event IDs: ' + ($failed -join ', ') } else { $null }
+        CappedIds    = $capped.ToArray()
+        LimitPerId   = $LimitPerId
+        TotalLimit   = $queries.Count * $LimitPerId
     }
 }
 
-function Read-WheaEventContext {
+function Read-WheaEventSample {
     param(
         [Parameter(Mandatory = $true)][datetime]$StartTime,
+        [Parameter(Mandatory = $true)][int[]]$Levels,
         [Nullable[datetime]]$EndTime = $null,
         [int]$Limit = 20
     )
@@ -331,7 +346,7 @@ function Read-WheaEventContext {
         $filter = @{
             LogName = 'System'
             ProviderName = 'Microsoft-Windows-WHEA-Logger'
-            Level = @(1, 2, 3)
+            Level = $Levels
             StartTime = $StartTime
         }
         if ($null -ne $EndTime) { $filter.EndTime = [datetime]$EndTime }
@@ -340,7 +355,7 @@ function Read-WheaEventContext {
         $endUtc = if ($null -eq $EndTime) { $null } else { ([datetimeoffset]$EndTime).UtcDateTime }
         $matching = @($rows | Where-Object {
             $_.LogName -ieq 'System' -and $_.ProviderName -ieq 'Microsoft-Windows-WHEA-Logger' -and
-            $_.Level -in @(1, 2, 3) -and $null -ne $_.TimeCreated -and
+            $_.Level -in $Levels -and $null -ne $_.TimeCreated -and
             ([datetimeoffset]$_.TimeCreated).UtcDateTime -ge $startUtc -and ($null -eq $endUtc -or ([datetimeoffset]$_.TimeCreated).UtcDateTime -lt $endUtc)
         } | Sort-Object -Property TimeCreated -Descending)
         return [pscustomobject]@{ Events = @($matching | Select-Object -First $Limit); Capped = ($rows.Count -gt $Limit); Error = $null }
@@ -353,31 +368,43 @@ function Read-WheaEventContext {
     }
 }
 
+function Read-WheaEventContext {
+    param(
+        [Parameter(Mandatory = $true)][datetime]$StartTime,
+        [Nullable[datetime]]$EndTime = $null,
+        [int]$Limit = 20
+    )
+
+    # A burst of warnings must never displace an older critical/error event.
+    $severe = Read-WheaEventSample -StartTime $StartTime -EndTime $EndTime -Levels 1,2 -Limit $Limit
+    $warnings = Read-WheaEventSample -StartTime $StartTime -EndTime $EndTime -Levels 3 -Limit $Limit
+    return [pscustomobject]@{ Severe = $severe; Warnings = $warnings }
+}
+
 function Write-WheaEventContext {
     param([Parameter(Mandatory = $true)]$Result)
 
     Write-Section 'WHEA Hardware Error Events (Context)'
-    if ($null -ne $Result.Error) {
-        Write-Host ('Unavailable: {0}' -f (ConvertTo-OneLineMessage -Message $Result.Error))
-        return
-    }
-
-    $wheaEvents = @($Result.Events)
-    $coverage = if ($Result.Capped) { 'sample capped; older matches may be omitted' } else { 'query window' }
-    Write-Host ('Collected WHEA events: {0} ({1})' -f $wheaEvents.Count, $coverage)
+    $criticalOrError = @($Result.Severe.Events)
+    $wheaEvents = @($criticalOrError + $Result.Warnings.Events)
+    $severeCount = if ($null -ne $Result.Severe.Error) { 'unavailable' } else { $criticalOrError.Count }
+    $warningCount = if ($null -ne $Result.Warnings.Error) { 'unavailable' } else { $Result.Warnings.Events.Count }
+    Write-Host ('Critical/error: {0}; warning: {1}' -f $severeCount, $warningCount)
+    if ($Result.Severe.Capped) { Write-Host 'Critical/error sample capped; older matches may be omitted.' }
+    if ($Result.Warnings.Capped) { Write-Host 'Warning sample capped; older matches may be omitted.' }
     if ($wheaEvents.Count -eq 0) {
+        if ($null -ne $Result.Severe.Error -or $null -ne $Result.Warnings.Error) { return }
         Write-Host 'No matching WHEA events returned; this does not establish hardware health.'
         return
     }
 
-    $criticalOrError = @($wheaEvents | Where-Object { $_.Level -in @(1, 2) })
-    Write-Host ('Critical/error: {0}; warning: {1}' -f $criticalOrError.Count, @($wheaEvents | Where-Object { $_.Level -eq 3 }).Count)
     foreach ($eventGroup in @($wheaEvents | Group-Object -Property Id, Level)) {
         $latest = $eventGroup.Group[0]
         Write-Host ('Event ID={0}; Level={1}; Count={2}; Last={3:o}' -f $latest.Id, $latest.Level, $eventGroup.Count, ([datetime]$latest.TimeCreated))
     }
     Write-Host 'Event levels are recorded evidence only; inspect the related event details before attributing a fault to hardware.'
     if ($criticalOrError.Count -gt 0) {
+        $coverage = if ($Result.Severe.Capped) { 'sample capped; older matches may be omitted' } else { 'query window' }
         $latestError = $criticalOrError[0]
         Write-WdtFinding -Severity WARN -Code 'EVENT_WHEA_HARDWARE_ERROR' -Message 'Windows recorded a WHEA hardware-error event at critical or error level. The cause is not established.' -Evidence ('Collected={0}; LatestId={1}; LatestTime={2:o}; Coverage={3}' -f $criticalOrError.Count, $latestError.Id, ([datetime]$latestError.TimeCreated), $coverage)
     }
@@ -452,18 +479,20 @@ if ($dataRequest.Enabled) {
     $sourceByLog=@{}; $sourceIndex=0; $recordIndex=0
     foreach ($logResult in @($logResults)) {
         $sourceIndex++; $sourceId='event-log-' + $sourceIndex; $sourceByLog[$logResult.LogName]=$sourceId
-        $availability=Get-WdtDataAvailability $logResult.Error @($logResult.Events).Count $MaxEvents
+        $availability = if ($logResult.Capped) { 'Partial' } else { Get-WdtDataAvailability $logResult.Error }
         $dataSources.Add((New-WdtDataSource -Id $sourceId -Kind History -Scope ($logResult.LogName + '/Levels=' + ($levels -join ',')) -Availability $availability -QueryComplete ($availability -eq 'Available') -Truncated ($availability -eq 'Partial') -Limit $MaxEvents -StartUtc ([datetimeoffset]$startTime) -EndUtc ([datetimeoffset]$dataEndTime) -Error $logResult.Error))
     }
-    $signalAvailability=Get-WdtDataAvailability $signalResult.Error
-    $dataSources.Add((New-WdtDataSource -Id 'high-signals' -Kind History -Scope 'System/Id=41,55/ProviderLevelRules' -Availability $signalAvailability -QueryComplete ($signalAvailability -eq 'Available') -StartUtc ([datetimeoffset]$startTime) -EndUtc ([datetimeoffset]$dataEndTime) -Error $signalResult.Error))
+    $signalAvailability = $signalResult.Availability
+    $dataSources.Add((New-WdtDataSource -Id 'high-signals' -Kind History -Scope 'System/Id=41,55/ProviderLevelRules' -Limit $signalResult.TotalLimit -Truncated ($signalResult.CappedIds.Count -gt 0) -Availability $signalAvailability -QueryComplete ($signalAvailability -eq 'Available') -StartUtc ([datetimeoffset]$startTime) -EndUtc ([datetimeoffset]$dataEndTime) -Error $signalResult.Error))
+    # The merge keeps primary records first. Index them once for snapshot attribution.
+    $primaryRecords = @{}
+    foreach ($record in $contextEvents) { $primaryRecords[$record] = $true }
     foreach ($event in @($events.ToArray())) {
         $time=Get-WdtDataTimestamp $event.TimeCreated
         if (-not (Test-WdtDataInWindow $time.Utc ([datetimeoffset]$startTime) ([datetimeoffset]$dataEndTime))) { continue }
         $recordIndex++; $evidenceId='e' + $recordIndex
         $sourceId=$sourceByLog[[string]$event.LogName]
-        $primaryRecords=@($logResults | ForEach-Object { $_.Events } | Where-Object { [System.Object]::ReferenceEquals($_,$event) })
-        if ($null -eq $sourceId -or $primaryRecords.Count -eq 0) { $sourceId='high-signals' }
+        if ($null -eq $sourceId -or -not $primaryRecords.ContainsKey($event)) { $sourceId='high-signals' }
         $dataEvidence.Add((New-WdtDataEvidence -Id $evidenceId -SourceId $sourceId -TimestampUtc $time.Utc -TimePrecision $time.Precision -OriginalOffset $time.Offset -LogName ([string]$event.LogName) -Provider ([string]$event.ProviderName) -EventId ([int]$event.Id) -RecordId ([string]$event.RecordId) -Kind Event -Message (ConvertTo-WdtDataMessage ([string]$event.Message))))
         $dataFacts.Add((New-WdtDataFact -Id ('f'+$recordIndex) -Type EventObservation -Key ('{0}|{1}|{2}' -f $event.ProviderName,$event.Id,$event.Level) -Values @{Provider=[string]$event.ProviderName; EventId=[int]$event.Id; Level=[int]$event.Level} -Comparison Windowed -SourceIds @($sourceId) -EvidenceIds @($evidenceId)))
     }
@@ -495,17 +524,26 @@ $sourceGroups = @(
 )
 
 $unavailableLogs = @($logResults | Where-Object { $null -ne $_.Error })
-$dataAvailability = if ($unavailableLogs.Count -eq 0 -and $null -eq $signalResult.Error) {
+$cappedLogs = @($logResults | Where-Object { $_.Capped })
+$dataAvailability = if ($unavailableLogs.Count -eq 0 -and $cappedLogs.Count -eq 0 -and $signalResult.Availability -eq 'Available') {
     'Available'
 }
-elseif ($unavailableLogs.Count -eq $logs.Count -and $null -ne $signalResult.Error) {
+elseif ($unavailableLogs.Count -eq $logs.Count -and $signalResult.Availability -eq 'Unavailable') {
     'Unavailable'
 }
 else {
     'Partial'
 }
 
-if ($unavailableLogs.Count -eq $logs.Count -and $null -ne $signalResult.Error) {
+if ($dataAvailability -ne 'Available') {
+    Write-WdtSourceLimit -Status $dataAvailability
+}
+elseif ($wheaResult.Severe.Error -or $wheaResult.Warnings.Error -or $wheaResult.Severe.Capped -or $wheaResult.Warnings.Capped) {
+    # WHEA is additional text context and does not change schema-1 history.
+    Write-WdtSourceLimit
+}
+
+if ($dataAvailability -eq 'Unavailable') {
     Write-WdtFinding -Severity WARN -Code 'EVENT_LOG_ASSESSMENT_UNAVAILABLE' -Message 'Event Log assessment could not be completed because all primary event sources were unavailable.' -Evidence 'Unavailable=System, Application, High-signal query'
 }
 
@@ -543,12 +581,15 @@ foreach ($result in $logResults) {
     }
 }
 
-if ($null -eq $signalResult.Error) {
-    Write-Host ('High-signal query: {0} event(s)' -f $signalResult.Events.Count)
+foreach ($log in $cappedLogs) {
+    Write-Host ('Partial history: {0} capped at {1} context events. Older records may be omitted.' -f $log.LogName, $MaxEvents)
 }
-else {
-    Write-Host ('High-signal query: unavailable - {0}' -f (ConvertTo-OneLineMessage -Message $signalResult.Error))
+
+Write-Host ('High-signal query: {0} event(s)' -f $signalResult.Events.Count)
+if ($signalResult.CappedIds.Count) {
+    Write-Host ('Partial history: event IDs {0} capped at {1} records each.' -f ($signalResult.CappedIds -join ', '), $signalResult.LimitPerId)
 }
+if ($signalResult.Error) { Write-Host $signalResult.Error }
 
 Write-Section 'Top Sources'
 if ($sourceGroups.Count -eq 0) {

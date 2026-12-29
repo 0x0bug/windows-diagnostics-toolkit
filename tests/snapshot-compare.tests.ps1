@@ -6,9 +6,10 @@ $repositoryRoot=Split-Path -Parent $PSScriptRoot
 function Assert-True { param([bool]$Condition,[string]$Message) if (-not $Condition) { throw $Message } }
 function Assert-Equal { param($Expected,$Actual,[string]$Message) if ($Expected -cne $Actual) { throw "$Message Expected=$Expected Actual=$Actual" } }
 function New-ComparisonFixture {
-    param([object[]]$Facts=@(),[string]$Availability='Available',[string]$ModuleId='Updates',[object[]]$Evidence=@(),[string]$Scope='Get-HotFix/HotFixID')
+    param([object[]]$Facts=@(),[string]$Availability='Available',[string]$ModuleId='Updates',[object[]]$Evidence=@(),[string]$Scope='Get-HotFix/HotFixID',[hashtable]$History)
     $source=New-WdtDataSource -Id hotfix -Kind Inventory -Scope $Scope -Availability $Availability -QueryComplete ($Availability -eq 'Available') -Coverage CurrentState
     if ($ModuleId -eq 'Crashes') { $source=New-WdtDataSource -Id crash-source-1 -Kind History -Scope 'Application Error/1000' -Availability $Availability -QueryComplete ($Availability -eq 'Available') -StartUtc '2026-10-26T12:00:00Z' -EndUtc '2026-11-02T12:00:00Z' }
+    if ($History) { $source=New-WdtDataSource -Id $History.Id -Kind History -Scope $History.Scope -StartUtc '2026-10-26T12:00:00Z' -EndUtc '2026-11-02T12:00:00Z' }
     $data=New-WdtDiagnosticData -ModuleId $ModuleId -Sources @($source) -Facts $Facts -Evidence $Evidence -WindowStartUtc '2026-10-26T12:00:00Z' -WindowEndUtc '2026-11-02T12:00:00Z'
     $status=if ($Availability -eq 'Available') { 'Available' } else { 'Partial' }
     $result=[pscustomobject]@{Status='Success';ExitCode=0;Completeness='Complete';OutputComplete=$true;DataStatus=$status;DataErrors=@();Data=$data}
@@ -119,4 +120,34 @@ $comparableEmptySource.Modules[0].Data.Facts = @($comparableEmptySource.Modules[
 $counts = (Compare-WdtSnapshots $multiSource $comparableEmptySource).Differences[0]
 Assert-Equal WindowedObservations $counts.State 'A complete query returning zero matching facts from one source must remain comparable.'
 Assert-Equal 1 $counts.AfterValues.Count 'A successfully queried source with no matched fact must not inflate the count.'
+# Before beta.4's unbounded history queries acquired explicit limits, the
+# schema-1 source had Limit=null. Compare complete captures in both orders.
+foreach ($fixture in @(
+    @{Module='Updates'; Id='update-log-1'; Scope='System/WindowsUpdateClientFailures'; Limit=500},
+    @{Module='Updates'; Id='update-log-2'; Scope='Microsoft-Windows-WindowsUpdateClient/Operational/WindowsUpdateClientFailures'; Limit=500},
+    @{Module='Events'; Id='high-signals'; Scope='System/Id=41,55/ProviderLevelRules'; Limit=256}
+)) {
+    $fact = if ($fixture.Module -eq 'Updates') {
+        New-WdtDataFact -Id f1 -Type UpdateFailure -Key 'KB123456|Install|0x80000001' -Values @{UpdateIdentifier='KB123456';Title='Test update';ErrorCode='0x80000001';Kind='Install'} -Comparison Windowed -SourceIds @($fixture.Id)
+    }
+    else {
+        New-WdtDataFact -Id f1 -Type EventObservation -Key 'Ntfs|55|2' -Values @{Provider='Ntfs';EventId=55;Level=2} -Comparison Windowed -SourceIds @($fixture.Id)
+    }
+    $old = New-ComparisonFixture -ModuleId $fixture.Module -Facts @($fact) -History $fixture
+    $new = New-ComparisonFixture -ModuleId $fixture.Module -Facts @($fact) -History $fixture
+    $newSource = $new.Modules[0].Data.Sources[0]
+    $newSource.Limit = $fixture.Limit
+    Assert-Equal WindowedObservations (Get-State $old $new) 'A non-binding new limit must preserve observations.'
+    Assert-Equal WindowedObservations (Get-State $new $old) 'Comparability must be symmetric.'
+    $newSource.Limit = 10
+    Assert-Equal NotComparable (Get-State $old $new) 'An arbitrary change of limits must not be trusted.'
+    $newSource.Limit = $fixture.Limit
+    $newSource.Truncated = $true
+    $newSource.QueryComplete = $false
+    $newSource.Availability = 'Partial'
+    $new.Modules[0].DataStatus = 'Partial'
+    $difference = (Compare-WdtSnapshots $old $new).Differences[0]
+    Assert-Equal NotComparable $difference.State 'A truncated history must remain incomparable.'
+    Assert-True ($difference.Reason.Contains($fixture.Id) -and $difference.Reason.Contains('truncated')) 'A missing truncation reason can mislead readers.'
+}
 Write-Host 'Snapshot comparison tests passed.'

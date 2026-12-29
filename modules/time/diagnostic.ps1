@@ -305,6 +305,7 @@ Write-Section 'Windows Time Service'
 if ($null -ne $timeService.Error -or $null -eq $timeService.Service) {
     $errorMessage = if ($null -ne $timeService.Error) { $timeService.Error } else { 'W32Time service was not found.' }
     Write-Host ('Unavailable: {0}' -f $errorMessage)
+    Write-WdtSourceLimit
     Write-WdtFinding -Severity WARN -Code 'TIME_SERVICE_UNAVAILABLE' -Message 'The Windows Time service status is unavailable.' -Evidence $errorMessage
 }
 else {
@@ -319,6 +320,7 @@ else {
 
 if ($null -ne $domainMembership.Error) {
     Write-Host ('Domain membership unavailable: {0}' -f $domainMembership.Error)
+    Write-WdtSourceLimit
     Write-WdtFinding -Severity WARN -Code 'TIME_DOMAIN_MEMBERSHIP_UNAVAILABLE' -Message 'Domain membership could not be determined.' -Evidence $domainMembership.Error
 }
 else {
@@ -330,6 +332,7 @@ Write-Host ('Local time: {0}' -f $localTime.ToString('o'))
 Write-Host ('UTC time  : {0}' -f $utcTime.ToString('o'))
 if ($null -eq $timezoneInformation.Timezone) {
     Write-Host ('Timezone unavailable: {0}' -f $timezoneInformation.Error)
+    Write-WdtSourceLimit
     Write-WdtFinding -Severity WARN -Code 'TIME_TIMEZONE_UNAVAILABLE' -Message 'Timezone information is unavailable.' -Evidence $timezoneInformation.Error
 }
 else {
@@ -347,6 +350,7 @@ if ($null -ne $sourceQuery.Error) {
         foreach ($line in $sourceQuery.Output) { Write-Host $line }
     }
     Write-Host ('Unavailable: {0}' -f $sourceQuery.Error)
+    Write-WdtSourceLimit
     Write-WdtFinding -Severity WARN -Code 'TIME_SOURCE_UNAVAILABLE' -Message 'The configured Windows Time source is unavailable.' -Evidence $sourceQuery.Error
 }
 else {
@@ -354,6 +358,7 @@ else {
     Write-Host ('Source: {0}' -f $source)
     $statusEvidence = if ($null -eq $statusQuery.Error -and $statusQuery.ExitCode -eq 0 -and $statusQuery.OutputComplete) { @($statusQuery.Output) } else { @() }
     if ([string]::IsNullOrWhiteSpace($source)) {
+        Write-WdtSourceLimit
         Write-WdtFinding -Severity WARN -Code 'TIME_SOURCE_UNAVAILABLE' -Message 'The Windows Time source query returned no output.'
     }
     elseif (Test-LocalClockSource -Source $source -StatusOutput $statusEvidence) {
@@ -368,10 +373,12 @@ if ($null -ne $statusQuery.Error) {
         foreach ($line in $statusQuery.Output) { Write-Host $line }
     }
     Write-Host ('Unavailable: {0}' -f $statusQuery.Error)
+    Write-WdtSourceLimit
     Write-WdtFinding -Severity WARN -Code 'TIME_STATUS_UNAVAILABLE' -Message 'Detailed Windows Time status is unavailable.' -Evidence $statusQuery.Error
 }
 elseif ($statusQuery.Output.Count -eq 0) {
     Write-Host 'No status output was returned.'
+    Write-WdtSourceLimit
     Write-WdtFinding -Severity WARN -Code 'TIME_STATUS_UNAVAILABLE' -Message 'Detailed Windows Time status returned no output.'
 }
 else {
@@ -388,6 +395,7 @@ if ($IncludeTimeServiceEvents) {
     Write-Host ('Event limit: {0}' -f $MaxEvents)
     if ($null -ne $timeServiceEvents.Error) {
         Write-Host ('Unavailable: {0}' -f $timeServiceEvents.Error)
+        Write-WdtSourceLimit
         Write-WdtFinding -Severity WARN -Code 'TIME_EVENTS_UNAVAILABLE' -Message 'Time-Service warning and error events are unavailable.' -Evidence $timeServiceEvents.Error
     }
     elseif ($timeServiceEvents.Events.Count -eq 0) {

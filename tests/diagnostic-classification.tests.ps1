@@ -43,6 +43,10 @@ $russianErrorText = '"\u041A\u043E\u0434 \u043E\u0448\u0438\u0431\u043A\u0438: -
 $decimalErrorCodes = @(Get-EventErrorCodes $russianErrorText)
 Assert-Equal 1 $decimalErrorCodes.Count 'A labelled decimal Windows error code must produce exactly one code.'
 Assert-Equal '-2147024891' $decimalErrorCodes[0] 'Labelled decimal Windows error codes must be retained.'
+foreach ($malformed in @('Status: 0x', 'Error code: 0xABCDZZ', 'HRESULT 0x00000000000000001234', 'Status: 123abc', 'Status: 123.4', 'Substatus: 0xFF')) {
+    Assert-Equal 0 @(Get-EventErrorCodes $malformed).Count 'Malformed values and label suffixes must not produce partial codes.'
+}
+Assert-Equal '0xABCDEF' @(Get-EventErrorCodes 'Status: 0x; error code: 0xabcdef.')[0] 'A broken value must not suppress a later valid code.'
 Assert-Equal 'Service failed to start.' (Get-EventDesignation 'Fixture-Service' 7000 'Service failed to start. Extra diagnostic text follows.' $null) 'Generic event designation must use the first concise sentence from the event message.'
 Assert-Equal 'Faulting application: app.exe' (Get-EventDesignation 'Application Error' 1000 "Faulting application: app.exe`r`nFaulting module: module.dll`r`nException code: 0xc0000005" $null) 'Multiline event designations must use only the first meaningful line.'
 Assert-Equal 'Windows recorded an unexpected shutdown or restart' (Get-EventDesignation 'Microsoft-Windows-Kernel-Power' 41 'fixture' (Get-EventSignalRule 'System' 'Microsoft-Windows-Kernel-Power' 41 1)) 'Documented signal designation must take precedence over raw event text.'
@@ -91,6 +95,36 @@ try {
 finally {
     Remove-Item Function:\Get-WinEvent -ErrorAction SilentlyContinue
 }
+
+Import-TestFunctions $eventsScript @('Read-HighSignalEvents')
+$signals = & {
+    function Get-WinEvent {
+        [CmdletBinding()] param([hashtable]$FilterHashtable,[int]$MaxEvents)
+        if ($MaxEvents -ne 3) { throw 'Expected a bounded query with one lookahead.' }
+        if ($FilterHashtable.Id -eq 41) {
+            1..3 | ForEach-Object { [pscustomobject]@{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41; Level=1} }
+        }
+        else {
+            [pscustomobject]@{LogName='System'; ProviderName='Ntfs'; Id=55; Level=2}
+            [pscustomobject]@{LogName='System'; ProviderName='Other'; Id=55; Level=2}
+        }
+    }
+    Read-HighSignalEvents -Cutoff $eventCutoff -LimitPerId 2
+}
+Assert-Equal Partial $signals.Availability 'A truncated signal sample must be partial.'
+Assert-Equal 3 $signals.Events.Count 'Frequent restarts must not displace NTFS corruption or admit unrelated events.'
+Assert-Equal 55 $signals.Events[-1].Id 'The independent NTFS query must survive a restart flood.'
+Assert-Equal '41' ($signals.CappedIds -join ',') 'Only the query with an extra record is truncated.'
+$oneSignal = & {
+    function Get-WinEvent {
+        [CmdletBinding()] param([hashtable]$FilterHashtable,[int]$MaxEvents)
+        if ($FilterHashtable.Id -eq 41) { throw 'Fixture unavailable.' }
+        [pscustomobject]@{LogName='System'; ProviderName='Ntfs'; Id=55; Level=2}
+    }
+    Read-HighSignalEvents -Cutoff $eventCutoff
+}
+Assert-Equal Partial $oneSignal.Availability 'A failed restart query must not discard the NTFS query.'
+Assert-Equal 55 $oneSignal.Events[0].Id 'A valid NTFS result must survive a partial query failure.'
 
 $previousProtocolMode = $env:WDT_FINDING_PROTOCOL
 try {
@@ -193,6 +227,21 @@ Assert-True ($null -eq (ConvertTo-WindowsUpdateFailure ([pscustomobject]@{ Provi
 Assert-True ($null -eq (ConvertTo-WindowsUpdateFailure ([pscustomobject]@{ ProviderName='Microsoft-Windows-WindowsUpdateClient'; Id=20; LogName='Microsoft-Windows-WindowsUpdateClient/Operational'; TimeCreated=$now }))) 'Event 20 outside its manifest-defined System channel must remain context.'
 Assert-True ($null -eq (ConvertTo-WindowsUpdateFailure ([pscustomobject]@{ ProviderName='Microsoft-Windows-WindowsUpdateClient'; Id=31; LogName='System'; TimeCreated=$now }))) 'Event 31 outside its manifest-defined Operational channel must remain context.'
 
+$boundedUpdates = & {
+    function Get-WinEvent {
+        [CmdletBinding()] param([hashtable]$FilterHashtable, [int]$MaxEvents)
+        if ($MaxEvents -ne 3) { throw 'Expected a bounded query with one lookahead.' }
+        $count = if ($FilterHashtable.LogName -eq 'System') { 3 } else { 2 }
+        1..$count | ForEach-Object {
+            [pscustomobject]@{ ProviderName=$FilterHashtable.ProviderName; Id=$FilterHashtable.Id[0]; LogName=$FilterHashtable.LogName; TimeCreated=$now.AddMinutes(-$_); Title="Fixture $_"; ErrorCode='0x80070005' }
+        }
+    }
+    Read-WindowsUpdateEvents -StartTime $now.AddDays(-30) -LimitPerLog 2
+}
+Assert-Equal 4 $boundedUpdates.TotalFailures 'Each update log must retain its own bounded sample.'
+Assert-Equal 'System' ($boundedUpdates.CappedLogs -join ',') 'Exactly reaching the per-log limit must not count as truncation.'
+Assert-Equal 0 @($boundedUpdates.Failures | Where-Object Title -eq 'Fixture 3').Count 'Lookahead records must not count as failures.'
+
 $repeatedFailure = $installFailure.PSObject.Copy()
 $repeatedFailure.Timestamp = $now.AddHours(-1)
 $oldFailure = $installFailure.PSObject.Copy()
@@ -204,7 +253,7 @@ Assert-Equal 2 $installGroup.Count 'Repeated Windows Update failures must be gro
 
 function script:Get-WinEvent {
     [CmdletBinding()]
-    param([hashtable]$FilterHashtable)
+    param([hashtable]$FilterHashtable, [int]$MaxEvents)
     throw 'Fixture Windows Update event log unavailable.'
 }
 try {
@@ -233,7 +282,7 @@ try {
             function Get-ItemProperty { [CmdletBinding()] param([string]$LiteralPath); return [pscustomobject]@{} }
             function Get-WinEvent {
                 [CmdletBinding()]
-                param([hashtable]$FilterHashtable)
+                param([hashtable]$FilterHashtable, [int]$MaxEvents)
                 if ($FilterHashtable.LogName -ne 'System') { return @() }
                 return @(
                     [pscustomobject]@{
@@ -263,7 +312,7 @@ try {
             function Get-ItemProperty { [CmdletBinding()] param([string]$LiteralPath); return [pscustomobject]@{} }
             function Get-WinEvent {
                 [CmdletBinding()]
-                param([hashtable]$FilterHashtable)
+                param([hashtable]$FilterHashtable, [int]$MaxEvents)
                 if ($FilterHashtable.LogName -eq 'System') { throw 'Fixture System update log unavailable.' }
                 return @()
             }
@@ -282,7 +331,7 @@ try {
             function Get-HotFix { [CmdletBinding()] param(); return @() }
             function Test-Path { [CmdletBinding()] param([string]$LiteralPath); throw 'Fixture reboot indicator unavailable.' }
             function Get-ItemProperty { [CmdletBinding()] param([string]$LiteralPath); throw 'Fixture pending rename unavailable.' }
-            function Get-WinEvent { [CmdletBinding()] param([hashtable]$FilterHashtable); throw 'Fixture update event log unavailable.' }
+            function Get-WinEvent { [CmdletBinding()] param([hashtable]$FilterHashtable, [int]$MaxEvents); throw 'Fixture update event log unavailable.' }
 
             $env:WDT_FINDING_PROTOCOL = '1'
             & $updatesScript -SinceDays 30 6>&1 | ForEach-Object { [string]$_ }
@@ -474,7 +523,7 @@ Assert-Equal '0x80073D02' @(Get-EventErrorCodes $localizedUpdateText)[0] 'Locali
 Assert-Equal '0x80070005' @(Get-EventErrorCodes 'Update failed with error 0x80070005.')[0] 'An English error HRESULT without a code label must be parsed.'
 Assert-Equal 0 @(Get-EventErrorCodes 'Error details 0x1234; terror 0x4321; error 15.').Count 'Do not extract unlabelled metadata or generic decimal text.'
 
-Import-TestFunctions $eventsScript @('Read-WheaEventContext','Write-WheaEventContext','Write-Section')
+Import-TestFunctions $eventsScript @('Read-WheaEventSample','Read-WheaEventContext','Write-WheaEventContext','Write-Section')
 $wheaContext = & {
     $fixtureNow=Get-Date
     function Get-WinEvent {
@@ -482,25 +531,48 @@ $wheaContext = & {
         param([hashtable]$FilterHashtable, [int]$MaxEvents)
         Assert-Equal 'Microsoft-Windows-WHEA-Logger' $FilterHashtable.ProviderName 'The hardware error lookup must be scoped by provider.'
         Assert-Equal 3 $MaxEvents 'Read at most limit + 1 events to detect a cap.'
-        @(1,2,3) | ForEach-Object {
-            [pscustomobject]@{ ProviderName='Microsoft-Windows-WHEA-Logger'; Id=19; Level=3; LogName='System'; TimeCreated=$fixtureNow.AddMinutes(-$_) }
-        }
+        $entries = @(
+            1..25 | ForEach-Object {
+                [pscustomobject]@{ ProviderName='Microsoft-Windows-WHEA-Logger'; Id=19; Level=3; LogName='System'; TimeCreated=$fixtureNow.AddMinutes(-$_) }
+            }
+            [pscustomobject]@{ ProviderName='Microsoft-Windows-WHEA-Logger'; Id=18; Level=2; LogName='System'; TimeCreated=$fixtureNow.AddMinutes(-30) }
+        )
+        $entries | Where-Object { $_.Level -in $FilterHashtable.Level } | Select-Object -First $MaxEvents
     }
     Read-WheaEventContext -StartTime $fixtureNow.AddHours(-1) -Limit 2
 }
-Assert-True $wheaContext.Capped 'WHEA cap must be explicit.'
-Assert-Equal 2 @($wheaContext.Events).Count 'WHEA report must retain only the requested bounded sample.'
+Assert-True ($wheaContext.Warnings.Capped -and -not $wheaContext.Severe.Capped) 'WHEA limits must be independent.'
+Assert-Equal 2 $wheaContext.Warnings.Events.Count 'The warning sample must be bounded.'
+Assert-Equal 1 $wheaContext.Severe.Events.Count 'Recent warnings must not displace an older WHEA error.'
+$wheaFloodText = (Write-WheaEventContext -Result $wheaContext 6>&1) -join "`n"
+Assert-Equal 1 ([regex]::Matches($wheaFloodText, 'EVENT_WHEA_HARDWARE_ERROR')).Count 'A warning flood must retain one hardware error finding.'
+Assert-True ($wheaFloodText.Contains('LatestId=18') -and $wheaFloodText.Contains('Warning sample capped')) 'Retain the error ID and disclose the warning cap.'
 $wheaUnavailable = & {
     function Get-WinEvent { throw 'Fixture WHEA source unavailable.' }
     Read-WheaEventContext -StartTime (Get-Date).AddHours(-1)
 }
-Assert-True ($null -ne $wheaUnavailable.Error) 'Missing WHEA source must not look like a healthy empty inventory.'
+Assert-True ($null -ne $wheaUnavailable.Severe.Error -and $null -ne $wheaUnavailable.Warnings.Error) 'Missing WHEA source must not look like a healthy empty inventory.'
 $wheaEmpty = & {
     function Get-WinEvent { }
     Read-WheaEventContext -StartTime (Get-Date).AddHours(-1)
 }
-Assert-Equal 0 @($wheaEmpty.Events).Count 'Available source with no events must be empty.'
-Assert-True ($null -eq $wheaEmpty.Error -and -not $wheaEmpty.Capped) 'An empty WHEA query must not invent a source failure.'
+foreach ($sample in @($wheaEmpty.Severe, $wheaEmpty.Warnings)) {
+    Assert-Equal 0 $sample.Events.Count 'Available source with no events must be empty.'
+    Assert-True ($null -eq $sample.Error -and -not $sample.Capped) 'An empty WHEA query must not invent a source failure.'
+}
+$partialWhea = & {
+    function Get-WinEvent {
+        [CmdletBinding()] param([hashtable]$FilterHashtable,[int]$MaxEvents)
+        if (3 -in $FilterHashtable.Level) { throw 'Fixture warning query failed.' }
+        [pscustomobject]@{ProviderName='Microsoft-Windows-WHEA-Logger'; Id=18; Level=1; LogName='System'; TimeCreated=(Get-Date).AddMinutes(-5)}
+    }
+    Read-WheaEventContext -StartTime (Get-Date).AddHours(-1)
+}
+$partialText = (Write-WheaEventContext -Result $partialWhea 6>&1) -join "`n"
+Assert-True ($partialText.Contains('warning: unavailable') -and $partialText.Contains('EVENT_WHEA_HARDWARE_ERROR')) 'A failed warning query must preserve critical events.'
+$warningsOnly = [pscustomobject]@{ Severe=$wheaUnavailable.Severe; Warnings=$wheaContext.Warnings }
+$warningsText = (Write-WheaEventContext -Result $warningsOnly 6>&1) -join "`n"
+Assert-True ($warningsText.Contains('Critical/error: unavailable; warning: 2') -and -not $warningsText.Contains('EVENT_WHEA_HARDWARE_ERROR')) 'Warnings must stay contextual when the critical/error query fails.'
 
 $wheaModuleText = @(& {
     $fixtureNow=Get-Date
@@ -532,6 +604,52 @@ Assert-Equal 'Review' (Get-ScheduledTaskResultContext 267035).Category 'Some tri
 Assert-Equal 'Review' (Get-ScheduledTaskResultContext 1).Category 'Unknown nonzero application result must remain visible for review.'
 Assert-Equal 'Zero' (Get-ScheduledTaskResultContext 0).Category 'Zero is not a failure.'
 Assert-Equal 'Unknown' (Get-ScheduledTaskResultContext $null).Category 'Missing last result is not zero.'
+
+Import-TestFunctions $servicesScript @('Get-ScheduledTaskInventory')
+$batchStats = @{ Batches=0; Lookups=0; Processed=0 }
+$batchResult = & {
+    function Get-ScheduledTask {
+        [CmdletBinding()] param()
+        1..500 | ForEach-Object { [pscustomobject]@{TaskName='Same name'; TaskPath="\Folder$_\"; State='Ready'} }
+    }
+    function Get-ScheduledTaskInfo {
+        [CmdletBinding()] param([Parameter(ValueFromPipeline)]$InputObject, [string]$TaskName, [string]$TaskPath)
+        begin {
+            $pending = @()
+            if (-not $TaskName) { $batchStats.Batches++ }
+        }
+        process {
+            if ($TaskName) {
+                $batchStats.Lookups++
+                if ($TaskPath -eq '\Folder4\') { throw 'Fixture unavailable.' }
+                [pscustomobject]@{ LastTaskResult=4 }
+            }
+            else {
+                $batchStats.Processed++
+                $number = [int]($InputObject.TaskPath -replace '\D','')
+                if ($number -ne 4) {
+                    $row = [pscustomobject]@{TaskName='Same name'; TaskPath=$InputObject.TaskPath; LastTaskResult=$number}
+                    $pending = @($row) + $pending
+                    if ($number -eq 6) { $pending += $row }
+                }
+            }
+        }
+        end { $pending }
+    }
+    $emptyBudget = Get-ScheduledTaskInventory -BudgetMilliseconds 0
+    Assert-Equal 500 $emptyBudget.Skipped 'Expired budget must stop detail collection.'
+    Assert-Equal 0 $batchStats.Processed 'No batch may start after budget expiry.'
+    Get-ScheduledTaskInventory -BudgetMilliseconds 60000
+}
+Assert-Equal 16 $batchStats.Batches '500 tasks should use 16 pipeline invocations.'
+Assert-Equal 500 $batchStats.Processed 'Every input must be visited once on the batch path.'
+Assert-Equal 2 $batchStats.Lookups 'Only missing and ambiguous results should be retried.'
+Assert-Equal 1 $batchResult.Errors.Count 'One failed retry should leave all other task results intact.'
+Assert-Equal 499 $batchResult.Tasks.Count 'Successful task results were lost.'
+Assert-Equal 0 $batchResult.Skipped 'No task should be counted as skipped after an individual error.'
+Assert-Equal 1 $batchResult.Tasks[0].LastTaskResult 'A reordered batch must join by name and folder.'
+Assert-Equal 4 $batchResult.Tasks[4].LastTaskResult 'Ambiguous rows require a scalar lookup.'
+Assert-Equal 500 $batchResult.Tasks[-1].LastTaskResult 'The final partial batch must be included.'
 
 $taskReport = @(& {
     function Get-CimInstance {

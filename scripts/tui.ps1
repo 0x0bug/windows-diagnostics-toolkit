@@ -75,6 +75,7 @@ function ConvertTo-WdtReportParameters {
         PrivacyMode = [bool]$State.PrivacyMode
         ExportMarkdown = [bool]$State.ExportMarkdown
         SuppressConsoleOutput = $true
+        ShowModuleProgress = $true
         ModuleTimeoutSeconds = $ModuleTimeoutSeconds
     }
 }
@@ -812,13 +813,16 @@ function Get-WdtTuiLines {
 }
 
 function Get-WdtTuiRunningLayout {
-    param([int]$SelectedCount, [int]$Width = 80)
+    param([int]$SelectedCount, [int]$Width = 80, [int]$Index, [string]$Label)
+
+    $progress = if ($Index -gt 0) { '{0}/{1}  {2}' -f $Index, $SelectedCount, $Label }
+        else { 'Selected modules: {0}' -f $SelectedCount }
 
     $lines = @(
         (New-WdtTuiBorderLine -Width $Width),
         (New-WdtTuiTextLine -Text (Format-WdtTuiText -Text 'Windows Diagnostics Toolkit' -Width $Width) -Color 'Cyan'),
         (New-WdtTuiTextLine -Text (Format-WdtTuiText -Text 'Running diagnostics...' -Width $Width) -Color 'Yellow'),
-        (New-WdtTuiTextLine -Text (Format-WdtTuiText -Text ('Selected modules: {0}' -f $SelectedCount) -Width $Width) -Color 'White'),
+        (New-WdtTuiTextLine -Text (Format-WdtTuiText -Text $progress -Width $Width) -Color 'White'),
         (New-WdtTuiTextLine -Text (Format-WdtTuiText -Text 'Diagnostics are running. This may take a moment.' -Width $Width) -Color 'DarkGray'),
         (New-WdtTuiTextLine -Text (Format-WdtTuiText -Text 'Reports remain local. No system changes are made.' -Width $Width) -Color 'DarkGray'),
         (New-WdtTuiBorderLine -Width $Width)
@@ -826,14 +830,43 @@ function Get-WdtTuiRunningLayout {
     return [pscustomobject]@{ Mode = 'Running'; Lines = $lines }
 }
 
+function Show-WdtTuiProgress {
+    param([int]$Index, [int]$Total, [string]$Label)
+
+    $size = Get-WdtTuiHostSize
+    $width = Get-WdtTuiRenderWidth -WindowWidth $size.Width
+    $layout = Get-WdtTuiRunningLayout -SelectedCount $Total -Width $width -Index $Index -Label $Label
+    Show-WdtTuiFrame -Layout $layout -Width $size.Width
+}
+
+function Open-WdtTuiReportFolder {
+    param([Parameter(Mandatory = $true)]$Result)
+
+    try {
+        # Only the filesystem parent of the actual saved TXT, never the redacted path.
+        $parent = Split-Path -Parent $Result.TextReportPath
+        $directory = Get-Item -LiteralPath $parent -Force -ErrorAction Stop
+        if ($directory.PSProvider.Name -ne 'FileSystem' -or -not $directory.PSIsContainer) { return $false }
+        Invoke-Item -LiteralPath $directory.FullName -ErrorAction Stop
+        return $true
+    }
+    catch {
+        # Shell errors may include the unmasked output path.
+        return $false
+    }
+}
+
 function Get-WdtTuiRunResultLayout {
     param([Parameter(Mandatory = $true)]$Result, [int]$Width = 80)
 
-    $isSuccess = $Result.ExitCode -eq 0 -and $Result.Completeness -eq 'Complete'
-    $status = if ($isSuccess) { 'Diagnostics completed successfully.' }
-    elseif ($Result.ExitCode -eq 0) { 'Diagnostics completed with incomplete output.' }
-    elseif ($Result.Completeness -eq 'Unavailable') { 'Diagnostic collection was unavailable.' }
-    else { 'Diagnostics completed with partial failures.' }
+    $isSuccess = $Result.ExitCode -eq 0 -and $Result.Completeness -eq 'Complete' -and
+        -not $Result.SourceLimits -and $Result.WarningCount -eq 0 -and $Result.ErrorCount -eq 0
+    $status = if ($Result.Completeness -eq 'Unavailable') { 'Diagnostic collection was unavailable.' }
+    elseif ($Result.ExitCode -ne 0) { 'Diagnostics completed with partial failures.' }
+    elseif ($Result.Completeness -ne 'Complete') { 'Diagnostics completed with incomplete output.' }
+    elseif ($Result.SourceLimits) { 'Incomplete data. See source notes.' }
+    elseif (-not $isSuccess) { 'Report ready. Review findings.' }
+    else { 'Diagnostics completed successfully.' }
     $statusColor = if ($isSuccess) { 'Green' } else { 'Yellow' }
     $lines = @(
         (New-WdtTuiBorderLine -Width $Width),
@@ -843,9 +876,15 @@ function Get-WdtTuiRunResultLayout {
     if (-not [string]::IsNullOrWhiteSpace($Result.DisplayMarkdownReportPath)) {
         $lines += New-WdtTuiTextLine -Text (Format-WdtTuiText -Text ('Markdown: {0}' -f $Result.DisplayMarkdownReportPath) -Width $Width) -Color 'DarkGray'
     }
+    if ($Result.SourceLimits) {
+        $lines += New-WdtTuiTextLine -Text (Format-WdtTuiText -Text ($Result.SourceLimits -join ', ') -Width $Width) -Color 'Yellow'
+    }
+    if ($Result.FolderOpenFailed) {
+        $lines += New-WdtTuiTextLine -Text (Format-WdtTuiText -Text 'Could not open the report folder.' -Width $Width) -Color 'Yellow'
+    }
     $lines += New-WdtTuiTextLine -Text (Format-WdtTuiText -Text ('WARN: {0} | ERROR: {1}' -f $Result.WarningCount, $Result.ErrorCount) -Width $Width) -Color $(if ($Result.ErrorCount -gt 0) { 'Red' } elseif ($Result.WarningCount -gt 0) { 'Yellow' } else { 'Green' })
     $lines += New-WdtTuiTextLine -Text (Format-WdtTuiText -Text ('Elapsed: {0}' -f $Result.ElapsedTime) -Width $Width) -Color 'DarkGray'
-    $lines += New-WdtTuiTextLine -Text (Format-WdtTuiText -Text 'Enter returns to menu | Esc exits' -Width $Width) -Color 'DarkGray'
+    $lines += New-WdtTuiTextLine -Text (Format-WdtTuiText -Text 'O Folder | Enter Menu | Esc Exit' -Width $Width) -Color 'DarkGray'
     $lines += New-WdtTuiBorderLine -Width $Width
     return [pscustomobject]@{ Mode = $(if ($isSuccess) { 'Success' } else { 'Warning' }); Lines = @($lines) }
 }
@@ -1271,10 +1310,6 @@ function Invoke-WdtInteractiveSession {
                 continue
             }
 
-            $size = Get-WdtTuiHostSize
-            $renderWidth = Get-WdtTuiRenderWidth -WindowWidth $size.Width
-            $runningLayout = Get-WdtTuiRunningLayout -SelectedCount @($reportParameters.ModuleDefinitions).Count -Width $renderWidth
-            Show-WdtTuiFrame -Layout $runningLayout -Width $size.Width
             try {
                 $result = Invoke-WdtReport @reportParameters
                 $lastExitCode = $result.ExitCode
@@ -1315,11 +1350,28 @@ function Invoke-WdtInteractiveSession {
                         }
                         if ($completionEvent.KeyInfo.Key -eq [System.ConsoleKey]::Escape) { return $lastExitCode }
                         if ($completionEvent.KeyInfo.Key -eq [System.ConsoleKey]::Enter) { break }
+                        if ($completionKind -eq 'Result' -and $completionEvent.KeyInfo.Key -eq [System.ConsoleKey]::O) {
+                            $failed = -not (Open-WdtTuiReportFolder -Result $completionResult)
+                            $completionResult | Add-Member -NotePropertyName FolderOpenFailed -NotePropertyValue $failed -Force
+                            Show-WdtTuiRunResult -Result $completionResult -Width $size.Width
+                        }
                     }
                 }
                 catch { $useReadKey = $false }
             }
-            if (-not $useReadKey) { Read-Host 'Press Enter to return to the menu' | Out-Null }
+            if (-not $useReadKey) {
+                if ($completionKind -eq 'Result') {
+                    while ($true) {
+                        $answer = Read-Host 'O opens the report folder, Enter returns to the menu, Exit exits'
+                        if ($answer -in @('Exit','Esc')) { return $lastExitCode }
+                        if ($answer -ne 'O') { break }
+                        if (-not (Open-WdtTuiReportFolder -Result $completionResult)) {
+                            Write-Host 'Could not open the report folder.' -ForegroundColor Yellow
+                        }
+                    }
+                }
+                else { Read-Host 'Press Enter to return to the menu' | Out-Null }
+            }
         }
     }
     finally {

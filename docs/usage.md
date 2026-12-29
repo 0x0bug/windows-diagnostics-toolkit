@@ -42,6 +42,12 @@ identical-looking privacy tokens. If either input uses Privacy Mode, the new
 comparison inherits Privacy Mode; raw inputs are not rewritten. Use
 `-PrivacyMode` to request stricter output from two non-private inputs.
 
+The previously unlimited Windows Update log and dedicated event queries in
+beta.4 can be compared with the new limits (500 per update log and 128 each
+for IDs 41 and 55) when both queries completed with matching scopes and neither
+sample was truncated. Otherwise, check the source-specific `NotComparable`
+reason before interpreting a missing event.
+
 Comparison distinguishes `Changed`, `Added`, `Removed`, `NewlyObserved`,
 `InformationLost`, `InformationGained`, `NotComparable`, and
 `WindowedObservations`; unchanged facts appear only in the summary. An inventory
@@ -238,6 +244,7 @@ The initial state enables the recommended diagnostics, Privacy Mode, and Markdow
 | `Enter` | Activate `RUN DIAGNOSTICS`, output directory, or exit |
 | `A` | Select all diagnostic modules |
 | `R` | Restore the recommended module selection |
+| `O` on the result screen | Open the folder containing the saved TXT report |
 | `Esc` | Exit the TUI |
 
 The current selection and cursor position are preserved when the terminal is resized.
@@ -281,7 +288,7 @@ Remove-Item Env:WDT_TUI_LOGO -ErrorAction SilentlyContinue
 
 ### Running and result screens
 
-While diagnostics run, the TUI replaces the menu with a progress screen. Report-writing messages are suppressed so they do not corrupt the frame renderer.
+While diagnostics run, the TUI shows the current module and its position in the selection, for example `3/7  Performance snapshot`. Report-writing messages are suppressed so they do not corrupt the frame renderer.
 
 After collection completes, the result screen displays:
 
@@ -289,7 +296,12 @@ After collection completes, the result screen displays:
 - TXT and optional Markdown report paths, masked when Privacy Mode is enabled;
 - `WARN` and `ERROR` finding counts;
 - elapsed time;
-- controls for returning to the menu or exiting.
+- reported source limitations, including partial history;
+- controls for opening the report folder, returning to the menu or exiting.
+
+Press `O` to open the saved report folder in Explorer. This action uses the actual
+directory locally, while the result screen keeps privacy-safe paths. When direct
+key input is unavailable, type `O` and press Enter. No folder opens automatically.
 
 <p align="center">
   <img src="https://wdt.digital/assets/tui-result-real.png" alt="Windows Diagnostics Toolkit result screen after collection" width="100%">
@@ -321,6 +333,8 @@ Windows PowerShell 5.1:
 powershell.exe -NoProfile -ExecutionPolicy Bypass `
   -File .\Invoke-WindowsDiagnostics.ps1 -All -PrivacyMode -ExportMarkdown
 ```
+
+Combined TXT and Markdown reports end with stage timings in milliseconds. Collection includes launching and waiting for the selected modules. Protection includes URL credential filtering and optional Privacy Mode. Snapshot timing appears only with `-SaveSnapshot`. Formatting measures the current report format before writing the file. These measurements exclude setup and some file I/O, so their sum can differ from total elapsed time.
 
 ### Output directory
 
@@ -396,6 +410,11 @@ module exit. The report retains captured output and the TUI flags the partial re
 
 Module completeness describes execution and output capture: `Success` with complete captured output maps to `Complete`; successful execution with incomplete output, non-zero exit, and timeout map to `Partial`; launch error and cancellation map to `Unavailable`. It does not infer source availability from finding-code names. Overall collection is `Unavailable` only when every module is unavailable, `Complete` only when every module is complete, and `Partial` otherwise. A completed process does not establish that every Windows data source was available.
 
+`Source limitations` lists modules that reported a missing source or a capped
+sample, even when execution is complete and there are no warning findings.
+Check the relevant module for details. An empty list cannot establish Windows
+health or guarantee that older records were retained.
+
 Overall severity follows `ERROR` > `WARN` > `OK`.
 
 Finding severity does not determine the wrapper exit code. Module execution failures return a non-zero code. A requested snapshot or incident action also fails when its required machine-data protocol is missing or damaged, even if the child process exited successfully. Valid unavailable source data remains explicit and does not by itself mean execution failed. Invalid arguments and output read/write failures also fail the action. An ordinary text report can therefore have `Partial` captured output with a successful child exit; inspect completeness as well as the exit code.
@@ -406,7 +425,7 @@ Internal finding protocol markers are removed before TXT and Markdown reports ar
 
 ### System Information
 
-Collects operating system, CPU, memory, GPU, uptime, and system-drive information. The Graphics Adapters section in v0.2.0-beta.4 and later reports presence, driver provider and version, and Windows problem codes for display devices. Records are joined by instance ID in memory only, with bounded queries and explicit unknown or incomplete results. Driver-only records do not establish device presence, and a version alone does not establish that a driver is up to date. Graphics problem codes are context; confirmed selected findings remain in the Device Manager section. A bounded Device Manager context check reports selected nonzero problem codes for explicitly present devices (such as missing drivers or a device that cannot start). Disabled, absent, pending and unrecognized states do not independently create findings. Unknown or unavailable source data and capped results stay explicit. This additional text context does not extend the System snapshot schema.
+Collects operating system, CPU, memory, GPU, uptime, and system-drive information. The Graphics Adapters section in v0.2.0-beta.4 and later reports presence, driver provider and version, and Windows problem codes for display devices. Records are joined by instance ID in memory only, with bounded queries and explicit unknown or incomplete results. Driver-only records do not establish device presence, and a version alone does not establish that a driver is up to date. The Device Manager section combines confirmed problems from both PnP queries by instance ID. If the general inventory is capped or unavailable, explicitly present display devices can still contribute to the same finding. Privacy Mode preserves numeric driver versions in the System report. A bounded Device Manager context check reports selected nonzero problem codes for explicitly present devices (such as missing drivers or a device that cannot start). Disabled, absent, pending and unrecognized states do not independently create findings. Unknown or unavailable source data and capped results stay explicit. This additional text context does not extend the System snapshot schema.
 
 ```powershell
 .\Invoke-WindowsDiagnostics.ps1 -System
@@ -530,7 +549,12 @@ pwsh -NoProfile -File .\scripts\crash-hang-diagnostics.ps1 `
 
 Reads and groups recent Critical and Error events from the System and Application logs. Groups include provider, Event ID, level, count, first and last occurrence, and one representative message.
 
-The default lookback is 24 hours. An event's Critical or Error level alone does not create a finding; most events remain context. Findings come only from a small documented high-signal subset. An individual unavailable query remains context; `EVENT_LOG_ASSESSMENT_UNAVAILABLE` appears only when the System log, Application log, and high-signal query are all unavailable. A separate bounded WHEA query reports up to 20 recent Windows hardware-error events by Event ID and level; critical/error evidence can create a WARN, while warning-level events remain context. Event logs do not establish which physical component failed. The WHEA section is supplementary text, not an extension of the existing structured snapshot or incident schema.
+The default lookback is 24 hours. Each primary log keeps up to `-MaxEvents`
+context events (default 50). One extra matching record detects truncation, so
+exactly 50 records still count as a complete query. TXT, Markdown and JSON
+use the same result. Most Critical and Error events remain context. The dedicated System log queries each retain up to 128 records for their ID and severity (Kernel-Power 41 critical and NTFS 55 error), then verify the provider. Partial history identifies capped IDs. `EVENT_LOG_ASSESSMENT_UNAVAILABLE` appears only when the System log, Application log, and both dedicated signal queries are unavailable.
+
+Two independent WHEA queries collect up to 20 critical/error events and up to 20 warnings. A burst of warnings cannot displace an older error from the summary. Only critical/error events can create a WHEA finding. Each query reports its own limit or availability issue. Event logs do not establish which physical component failed. The WHEA section is supplementary text, not an extension of the existing structured snapshot or incident schema.
 
 ```powershell
 .\Invoke-WindowsDiagnostics.ps1 -Events
@@ -541,7 +565,9 @@ pwsh -NoProfile -File .\scripts\event-log-check.ps1
 
 Checks service states, startup entries, and scheduled tasks. The main wrapper enables both optional inventories so the title matches the work performed. Startup entries include registry `Run` sources in both registry views plus the user and common Startup folders. Each row reports `State`, `State source`, `Source type`, `Location`, `Name`, and `Startup Command Line`. A registered entry is not necessarily active: only recognized `StartupApproved` records are reported as `Enabled` or `Disabled`; missing, malformed, inaccessible, or unknown records remain `Unknown` and do not create findings.
 
-`Auto + Stopped` alone is displayed as `Indeterminate`, because trigger-start, delayed, conditional, and intentionally idle services can be stopped normally. Pending states are suspicious context; findings require a stronger signal such as an actionable service exit code or the explicitly documented critical RPC service being disabled. Exit code `1077` (not started since boot) remains context. An unavailable core `Win32_Service` inventory creates `SERVICE_INVENTORY_UNAVAILABLE`; unavailable startup entries and scheduled tasks remain context. Scheduled task results distinguish zero, not-yet-run (0x00041303), other documented lifecycle states, unknown results and nonzero results to review. Routine lifecycle entries are counted without listing every task; other nonzero results are retained as context, not automatically classified as a system fault.
+`Auto + Stopped` alone is displayed as `Indeterminate`, because trigger-start, delayed, conditional, and intentionally idle services can be stopped normally. Pending states are suspicious context; findings require a stronger signal such as an actionable service exit code or the explicitly documented critical RPC service being disabled. Exit code `1077` (not started since boot) remains context. An unavailable core `Win32_Service` inventory creates `SERVICE_INVENTORY_UNAVAILABLE`; unavailable startup entries and scheduled tasks remain context. Scheduled task results distinguish zero, not-yet-run (0x00041303), other documented lifecycle states, unknown results and nonzero results to review. Routine lifecycle entries are counted without listing every task. Other nonzero results remain context.
+
+Scheduled task detail collection uses batches of 32 when pipeline input is available. Missing or ambiguous results get individual lookups. A 10-second budget stops new batches and retries, and the report lists how many tasks were skipped. An in-progress Windows call can finish after the budget. The module timeout still applies. The standalone `-MaxItems` setting limits displayed rows only.
 
 ```powershell
 .\Invoke-WindowsDiagnostics.ps1 -Services
@@ -559,7 +585,7 @@ pwsh -NoProfile -File .\scripts\services-check.ps1 `
 
 Reads Windows version, recent installed updates, reboot indicators, update-related service context, and confirmed Windows Update installation or download failures. Matching failures are grouped with timestamp range, source, Event ID, update identifier or title, error code, and count.
 
-The default failure lookback is 30 days. A stopped update-related service does not create a warning by itself because Windows can start manual and trigger-start services only when needed. A finding requires a confirmed recent failure, an update-specific pending reboot indicator, or an explicitly unavailable core update infrastructure state. Individual source failures remain context; `WINDOWS_UPDATE_ASSESSMENT_UNAVAILABLE` appears only when both failure logs, service inventory, and both update-specific reboot checks are unavailable.
+The default failure lookback is 30 days. WDT retains up to 500 matching events per channel independently of the displayed group limit. A capped channel is marked in the report and as partial in structured data. Counts and first/last timestamps describe the collected sample. A stopped update-related service does not create a warning by itself because Windows can start manual and trigger-start services only when needed. A finding requires a confirmed recent failure, an update-specific pending reboot indicator, or an explicitly unavailable core update infrastructure state. Individual source failures remain context; `WINDOWS_UPDATE_ASSESSMENT_UNAVAILABLE` appears only when both failure logs, service inventory, and both update-specific reboot checks are unavailable.
 
 ```powershell
 .\Invoke-WindowsDiagnostics.ps1 -Updates
@@ -575,7 +601,7 @@ This signal-quality update removes generic-severity findings and consolidates so
 | Previous code | Current behavior or code |
 |---|---|
 | `RECENT_CRITICAL_EVENTS`, `RECENT_ERROR_EVENTS` | Generic events are context; documented matches use `EVENT_UNEXPECTED_SHUTDOWN` or `EVENT_FILE_SYSTEM_CORRUPTION` |
-| `EVENT_LOG_SOURCE_UNAVAILABLE` | `EVENT_LOG_ASSESSMENT_UNAVAILABLE` only when System, Application, and the high-signal query are all unavailable; individual failures are context |
+| `EVENT_LOG_SOURCE_UNAVAILABLE` | `EVENT_LOG_ASSESSMENT_UNAVAILABLE` only when System, Application, and both dedicated signal queries are unavailable; individual failures are context |
 | `WINDOWS_UPDATE_EVENT_ISSUES` | `WINDOWS_UPDATE_INSTALL_FAILURE` or `WINDOWS_UPDATE_DOWNLOAD_FAILURE` |
 | `WINDOWS_UPDATE_SERVICE_ISSUES` | `WINDOWS_UPDATE_INFRASTRUCTURE_UNAVAILABLE` only for the core-service rule |
 | `WINDOWS_UPDATE_SOURCE_UNAVAILABLE` | `WINDOWS_UPDATE_ASSESSMENT_UNAVAILABLE` only when both failure logs, service inventory, and update-specific reboot checks are all unavailable; individual failures are context |

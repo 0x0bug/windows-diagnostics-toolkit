@@ -41,20 +41,45 @@ function Test-WdtSnapshotFactSourcesMatch {
     return $true
 }
 
-function Test-WdtSnapshotObservationSourcesMatch {
+function Get-WdtSnapshotObservationLimitation {
     param($BeforeModule, $AfterModule, [object[]]$BeforeFacts, [object[]]$AfterFacts)
 
     $ids = @((@($BeforeFacts) + @($AfterFacts)) | ForEach-Object { $_.SourceIds } | Sort-Object -Unique -CaseSensitive)
     foreach ($id in $ids) {
         $beforeSource = Get-WdtSnapshotSource $BeforeModule $id
         $afterSource = Get-WdtSnapshotSource $AfterModule $id
-        if (-not (Test-WdtSnapshotSourceMatch $beforeSource $afterSource)) { return $false }
+        if ($null -eq $beforeSource -or $null -eq $afterSource) { return "Missing history source $id." }
         foreach ($source in @($beforeSource, $afterSource)) {
-            if ($source.Availability -ne 'Available' -or -not $source.QueryComplete -or $source.Truncated) { return $false }
+            if ($source.Truncated) { return "History source $id was truncated. Counts may omit older observations." }
+            if ($source.Availability -ne 'Available' -or -not $source.QueryComplete) {
+                return "History source $id was incomplete or unavailable."
+            }
+        }
+        # The beta.4 readers had no limit on these queries. A new cap that
+        # neither capture reached does not change the observed population.
+        if ($beforeSource.Id -cne $afterSource.Id -or $beforeSource.Scope -cne $afterSource.Scope -or
+            $beforeSource.Kind -cne 'History' -or $afterSource.Kind -cne 'History' -or
+            $beforeSource.Coverage -cne $afterSource.Coverage) {
+            return "Scope, filters or coverage differ for history source $id."
+        }
+        if ($beforeSource.Limit -ne $afterSource.Limit) {
+            $knownLimit = switch ($id) {
+                'high-signals' { 256 }
+                'update-log-1' { 500 }
+                'update-log-2' { 500 }
+                default { $null }
+            }
+            if ($null -eq $knownLimit -or -not (
+                ($null -eq $beforeSource.Limit -and $afterSource.Limit -eq $knownLimit) -or
+                ($null -eq $afterSource.Limit -and $beforeSource.Limit -eq $knownLimit))) {
+                return "Query limits differ for history source $id. Compare snapshots with matching limits."
+            }
         }
     }
-    return ($BeforeModule.Status -eq 'Success' -and $BeforeModule.OutputComplete -and
-        $AfterModule.Status -eq 'Success' -and $AfterModule.OutputComplete)
+    if ($BeforeModule.Status -ne 'Success' -or -not $BeforeModule.OutputComplete -or
+        $AfterModule.Status -ne 'Success' -or -not $AfterModule.OutputComplete) {
+        return 'History collection did not finish or some output was lost.'
+    }
 }
 
 function Get-WdtSnapshotEvidenceRefs {
@@ -137,8 +162,9 @@ function Compare-WdtSnapshots {
                 $reason='Observations in the selected windows; counts are not a severity verdict. Retention is unknown.'
                 if ($bf.Count -eq 0) { $reason='Newly observed signature in the after window; prior absence does not establish when the issue began.' }
                 if ($af.Count -eq 0) { $reason='Not observed in the after window; window movement, unknown retention, and source coverage limit interpretation.' }
-                if (-not (Test-WdtSnapshotObservationSourcesMatch $beforeModule $afterModule $bf $af)) {
-                    $state='NotComparable';$reason='At least one contributing source has different scope or filters, or its capture is incomplete or unavailable.'
+                $limitation = Get-WdtSnapshotObservationLimitation $beforeModule $afterModule $bf $af
+                if ($limitation) {
+                    $state='NotComparable';$reason=$limitation
                 }
             }
             elseif ($bf.Count -gt 1 -or $af.Count -gt 1) { $state='NotComparable';$reason='Multiple configuration or inventory facts share a key.' }

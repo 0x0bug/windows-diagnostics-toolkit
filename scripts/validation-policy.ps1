@@ -785,6 +785,13 @@ function Get-WdtCommandSafetyIssue {
         return New-WdtSafetyIssue $CommandAst 'The report runner is only callable from the approved interactive session.'
     }
 
+    if ($leaf -eq 'Invoke-Item') {
+        if ((Test-WdtScriptPath $ScriptPath $RepositoryRoot 'scripts\tui.ps1') -and
+            (Get-WdtEnclosingFunctionName $CommandAst) -ceq 'Open-WdtTuiReportFolder' -and
+            $CommandAst.Extent.Text -ceq 'Invoke-Item -LiteralPath $directory.FullName -ErrorAction Stop') { return }
+        return New-WdtSafetyIssue $CommandAst 'Invoke-Item is only allowed for the reviewed report folder action.'
+    }
+
     if ($leaf -eq 'Read-Host') {
         if ((Test-WdtScriptPath $ScriptPath $RepositoryRoot 'scripts\tui.ps1') -and
             (Get-WdtEnclosingFunctionName $CommandAst) -ceq 'Invoke-WdtInteractiveSession' -and
@@ -918,6 +925,11 @@ function Get-WdtMemberSafetyIssue {
             $isReportPair = ($pathVariable -ceq 'textReportPath' -and $linesVariable -ceq 'textLines') -or
                 ($pathVariable -ceq 'markdownReportPath' -and $linesVariable -ceq 'markdownLines')
             if ($isReportPair -and $MemberAst.Arguments[2].Extent.Text -ceq '[System.Text.Encoding]::UTF8') { return }
+        }
+        if ($typeName -ceq 'System.Diagnostics.Stopwatch' -and $member -ceq 'StartNew' -and $argumentCount -eq 0) {
+            $caller = Get-WdtEnclosingFunctionName $MemberAst
+            if ($caller -ceq 'Invoke-WdtReport' -and (Test-WdtEntrypointPath $ScriptPath $RepositoryRoot)) { return }
+            if ($caller -ceq 'Get-ScheduledTaskInventory' -and (Test-WdtScriptPath $ScriptPath $RepositoryRoot 'modules\services\diagnostic.ps1')) { return }
         }
         if ((Test-WdtProcessRunnerPath $ScriptPath $RepositoryRoot) -and
             (($typeName -eq 'System.Diagnostics.Process' -and $member -eq 'GetProcessById' -and (Get-WdtEnclosingFunctionName $MemberAst) -ceq 'Stop-WdtProcessTree') -or

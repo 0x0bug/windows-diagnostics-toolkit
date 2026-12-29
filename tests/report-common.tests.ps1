@@ -106,6 +106,7 @@ $redactionContext = New-WdtRedactionContext `
     -UserName 'Alice' `
     -UserDomain 'CONTOSO' `
     -UserProfile 'C:\Users\Alice'
+$originalIpPattern = $redactionContext.Patterns.Ipv4Candidate
 $redactionFixture = @'
 Host: WORKSTATION-42
 User: CONTOSO\Alice
@@ -131,6 +132,9 @@ CommandLine: Alice.exe --token secret-value
 '@
 
 $protectedFixture = Protect-WdtText -Text $redactionFixture -Context $redactionContext
+Assert-True ([object]::ReferenceEquals($originalIpPattern, $redactionContext.Patterns.Ipv4Candidate)) 'Report patterns must be reused.'
+Assert-True ($redactionContext.LiteralPatterns.Count -gt 0) 'Known identities should reuse literal expressions.'
+Assert-Equal 0 (New-WdtRedactionContext).LiteralPatterns.Count 'Identity expressions must not carry over to another report.'
 foreach ($sensitiveValue in @(
     'CONTOSO\Alice',
     'C:\Users\Alice',
@@ -422,7 +426,7 @@ $entrypointTokens = $null
 $entrypointErrors = $null
 $entrypointAst = [System.Management.Automation.Language.Parser]::ParseFile($entrypointPath, [ref]$entrypointTokens, [ref]$entrypointErrors)
 Assert-Equal -Expected 0 -Actual @($entrypointErrors).Count -Message 'Entrypoint did not parse for report hardening tests.'
-foreach ($functionName in @('Add-MarkdownSection', 'ConvertTo-MarkdownInlineText', 'Add-TextFindingsSummary', 'Add-MarkdownFindingsSummary')) {
+foreach ($functionName in @('Add-MarkdownSection', 'ConvertTo-MarkdownInlineText', 'Add-TextFindingsSummary', 'Add-MarkdownFindingsSummary', 'Protect-WdtDiagnosticResults')) {
     $definition = $entrypointAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName }, $true)
     Assert-True -Condition ($null -ne $definition) -Message "Missing report hardening function: $functionName"
     . ([scriptblock]::Create($definition.Extent.Text))
@@ -456,6 +460,20 @@ Add-TextSection -Lines $textSerialization -Result $serializationResult
 Add-MarkdownSection -Lines $markdownSerialization -Result $serializationResult
 Assert-True -Condition (-not (($textSerialization -join "`n").Contains($findingNonce))) -Message 'TXT serialization disclosed the active finding nonce.'
 Assert-True -Condition (-not (($markdownSerialization -join "`n").Contains($findingNonce))) -Message 'Markdown serialization disclosed the active finding nonce.'
+
+$versionLine = '  Driver version  : 2.4.0.0'
+$gpuResult = Resolve-WdtDiagnosticResult -Result (New-TestDiagnosticResult -Title 'System Information' -OutputLines @(
+    $versionLine, '  Driver version  : 32.0.15.6123', '  Driver version  : 3.1.0.0 (192.0.2.1)', 'Address: 2.4.0.0'
+))
+$gpuResult.ErrorLines = @($versionLine)
+$eventResult = Resolve-WdtDiagnosticResult -Result (New-TestDiagnosticResult -Title 'Event Log Check' -OutputLines @($versionLine))
+Protect-WdtDiagnosticResults -Results @($gpuResult, $eventResult) -Context (New-WdtRedactionContext)
+Assert-Equal $versionLine $gpuResult.OutputLines[0] 'Numeric driver versions must survive Privacy Mode.'
+Assert-Equal '  Driver version  : 32.0.15.6123' $gpuResult.OutputLines[1] 'Long driver versions must remain unchanged.'
+Assert-True ($gpuResult.OutputLines[2] -notmatch '3\.1\.0\.0|192\.0\.2\.1') 'A version with trailing text must not bypass IP masking.'
+foreach ($line in @($gpuResult.ErrorLines[0], $eventResult.OutputLines[0], $gpuResult.OutputLines[3])) {
+    Assert-True ($line -match '<IP-\d+>' -and -not $line.Contains('2.4.0.0')) 'Only the exact System output field may preserve a dotted quad.'
+}
 
 $markdownFixtures = @(
     [pscustomobject]@{ Name = 'triple backticks'; Command = 'fixture'; Output = @('```', '![outside](https://example.test/image.png)'); ExpectedOutputFence = '````' },
@@ -516,5 +534,23 @@ Assert-Equal 1 ([regex]::Matches(($txtLines -join "`n"),'Next check:').Count) 'T
 Assert-Equal 1 ([regex]::Matches(($mdLines -join "`n"),'Next check:').Count) 'Markdown must show the same reviewed next check.'
 Assert-True (($txtLines -join "`n").Contains('w32tm /query /status')) 'Next check must be the specific read-only follow-up.'
 Assert-Equal 2 $hintSummary.WarningCount 'Next checks must not create additional findings.'
+
+$coveragePrefix = '@@WDT_COVERAGE@@' + $findingNonce + ':'
+$otherCoverage = '@@WDT_COVERAGE@@00000000000000000000000000000000:Partial'
+$limitedSource = Resolve-WdtDiagnosticResult -Result (New-TestDiagnosticResult -Title 'Events' -OutputLines @(
+    $otherCoverage, ($coveragePrefix + 'Partial'), ($coveragePrefix + 'Unavailable'), ($coveragePrefix + 'Partial')
+)) -FindingNonce $findingNonce
+Assert-Equal 1 $limitedSource.OutputLines.Count 'Valid source markers must be consumed.'
+Assert-Equal $otherCoverage $limitedSource.OutputLines[0] 'A different nonce was trusted.'
+$summary = Get-WdtFindingsSummary @($limitedSource)
+Assert-Equal OK $summary.OverallStatus 'Source availability must stay separate from findings.'
+Assert-Equal 'Events=Unavailable' $summary.SourceLimits[0] 'Partial coverage must not mask unavailability.'
+$txtLines.Clear()
+$mdLines.Clear()
+Add-TextFindingsSummary -Lines $txtLines -Summary $summary
+Add-MarkdownFindingsSummary -Lines $mdLines -Summary $summary
+foreach ($report in @(($txtLines -join ' '), ($mdLines -join ' '))) {
+    Assert-True ($report.Contains('Events=Unavailable') -and $report.Contains('collected data only')) 'Source coverage missing in findings summary.'
+}
 
 Write-Host 'Report common tests passed.'
