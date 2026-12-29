@@ -20,14 +20,14 @@ The findings summary can include:
 
 ```text
 Windows Diagnostics Toolkit - Support Report
-Toolkit version : 0.2.0-beta.3
-Created at    : 2026-07-12 10:15:30 +02:00
+Toolkit version : 0.2.0-beta.4
+Created at    : 2026-12-29 10:15:30 +02:00
 Computer name : <HOST-1>
 Mode          : read-only
 Privacy mode  : enabled
 Elevation     : Standard user
 Collection completeness: Complete
-Output        : <USER-1>\WindowsDiagnosticsReport-20260712-101530-0123456789abcdef0123456789abcdef.txt
+Output        : <USER-1>\WindowsDiagnosticsReport-20261229-101530-0123456789abcdef0123456789abcdef.txt
 Selected      : System Information, Security Posture, Performance Snapshot, Network Check, Time Sync Diagnostics, Disk Health, Crash and Hang Diagnostics, Event Log Check, Services Check, Windows Update Check
 
 == Findings Summary ==
@@ -36,8 +36,8 @@ Errors         : 0
 Warnings       : 3
 OK modules     : 7
 
-[WARN] Security Posture / SECURITY_BITLOCKER_NOT_PROTECTED - One or more BitLocker volumes are not protected.
-[WARN] Time Sync Diagnostics / TIME_SOURCE_LOCAL_CLOCK - Windows Time is using a local clock source.
+[WARN] Security Posture / SECURITY_BITLOCKER_NOT_PROTECTED - One or more BitLocker volumes are not protected. Next check: Check ProtectionStatus and VolumeStatus in Get-BitLockerVolume against the expected encryption policy.
+[WARN] Time Sync Diagnostics / TIME_SOURCE_LOCAL_CLOCK - Windows Time is using a local clock source. Next check: Run w32tm /query /status and review the current source and last successful synchronization.
 [WARN] Services Check / SERVICE_EXIT_CODE_NONZERO - 1 service(s) report an actionable non-zero service exit code. Evidence: ExampleService=Stopped (Auto), ExitCode=1067
 [OK] System Information - No findings.
 [OK] Performance Snapshot - No findings.
@@ -59,13 +59,28 @@ Computer name : <HOST-1>
 Caption       : Microsoft Windows 11 Pro
 Version       : 10.0.26100
 Build number  : 26100
-Last boot     : 07/12/2026 08:12:00
+Last boot     : 12/29/2026 08:12:00
 Uptime        : 0 days, 02:03:30
 
 == Hardware ==
 CPU           : Example CPU
 Memory        : 32.00 GB
-GPU           : Example GPU
+
+== Graphics Adapters ==
+Win32_PnPEntity: Complete (1 records)
+Win32_VideoController: Complete (1 records)
+Win32_PnPSignedDriver: Complete (1 records)
+Device status codes are context; see Device Manager Problems for confirmed selected findings.
+
+Present: 1 reported
+  GPU             : Example GPU
+  Driver provider : Example Provider
+  Driver version  : 1.2.3.4
+  Problem code    : 0
+
+Previously enumerated / non-present: 0 reported
+
+Presence unknown: 0 reported
 
 == Security Posture ==
 Command: powershell.exe -NoProfile -ExecutionPolicy Bypass -File modules\security\diagnostic.ps1
@@ -154,14 +169,14 @@ Indicators found: None
 ````markdown
 # Windows Diagnostics Toolkit - Support Report
 
-- Toolkit version: `0.2.0-beta.3`
-- Created at: `2026-07-12 10:15:30 +02:00`
+- Toolkit version: `0.2.0-beta.4`
+- Created at: `2026-12-29 10:15:30 +02:00`
 - Computer name: `<HOST-1>`
 - Mode: `read-only`
 - Privacy mode: `enabled`
 - Elevation: `Standard user`
 - Collection completeness: `Complete`
-- TXT report: `<USER-1>\WindowsDiagnosticsReport-20260712-101530-0123456789abcdef0123456789abcdef.txt`
+- TXT report: `<USER-1>\WindowsDiagnosticsReport-20261229-101530-0123456789abcdef0123456789abcdef.txt`
 - Selected: `System Information, Security Posture, Performance Snapshot, Network Check, Time Sync Diagnostics, Disk Health, Crash and Hang Diagnostics, Event Log Check, Services Check, Windows Update Check`
 
 ## Findings Summary
@@ -171,8 +186,8 @@ Indicators found: None
 - Warnings: `3`
 - OK modules: `7`
 
-- `[WARN]` **Security Posture / SECURITY_BITLOCKER_NOT_PROTECTED** - One or more BitLocker volumes are not protected.
-- `[WARN]` **Time Sync Diagnostics / TIME_SOURCE_LOCAL_CLOCK** - Windows Time is using a local clock source.
+- `[WARN]` **Security Posture / SECURITY_BITLOCKER_NOT_PROTECTED** - One or more BitLocker volumes are not protected. **Next check:** Check ProtectionStatus and VolumeStatus in Get-BitLockerVolume against the expected encryption policy.
+- `[WARN]` **Time Sync Diagnostics / TIME_SOURCE_LOCAL_CLOCK** - Windows Time is using a local clock source. **Next check:** Run w32tm /query /status and review the current source and last successful synchronization.
 - `[WARN]` **Services Check / SERVICE_EXIT_CODE_NONZERO** - 1 service(s) report an actionable non-zero service exit code. Evidence: ExampleService=Stopped (Auto), ExitCode=1067
 - `[OK]` **System Information** - No findings.
 - `[OK]` **Performance Snapshot** - No findings.
@@ -194,6 +209,22 @@ Mode: read-only
 Computer name : <HOST-1>
 Caption       : Microsoft Windows 11 Pro
 Build number  : 26100
+
+== Graphics Adapters ==
+Win32_PnPEntity: Complete (1 records)
+Win32_VideoController: Complete (1 records)
+Win32_PnPSignedDriver: Complete (1 records)
+Device status codes are context; see Device Manager Problems for confirmed selected findings.
+
+Present: 1 reported
+  GPU             : Example GPU
+  Driver provider : Example Provider
+  Driver version  : 1.2.3.4
+  Problem code    : 0
+
+Previously enumerated / non-present: 0 reported
+
+Presence unknown: 0 reported
 ```
 
 ## Time Sync Diagnostics

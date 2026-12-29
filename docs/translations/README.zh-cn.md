@@ -3,7 +3,7 @@
 [English](../../README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [Português (Brasil)](README.pt-br.md) · **简体中文** · [日本語](README.ja.md)
 
 [![PowerShell Validation](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml/badge.svg)](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml)
-[![Release](https://img.shields.io/badge/release-v0.2.0--beta.3-orange)](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3)
+[![Release](https://img.shields.io/badge/release-v0.2.0--beta.4-orange)](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.4)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](../../LICENSE)
 
 > 仅对文档进行本地化。工具本身的界面、参数和报告标签仍为英文。新增的译文不包含在发布版 ZIP 中。
@@ -22,11 +22,11 @@ Windows Diagnostics Toolkit (WDT) 是一款适用于 Windows 10 和 11 的免费
 irm https://wdt.digital/run.ps1 | iex
 ```
 
-启动脚本下载固定发布版 `v0.2.0-beta.3`，验证 ZIP 文件的 SHA-256，并从临时文件夹启动工具，无需安装。
+启动脚本下载固定发布版 `v0.2.0-beta.4`，验证 ZIP 文件的 SHA-256，并从临时文件夹启动工具，无需安装。
 
 **信任边界：** SHA-256 验证保护的是已下载的发布版 ZIP，而不是 `run.ps1` 本身。在敏感系统上，请先检查启动脚本；参见[安装与源码审查](../usage.md#installation)（英文）。
 
-**手动下载与验证：** [下载 ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip) · [SHA-256 校验和](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip.sha256) · [发布说明](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3)。解压前先将归档文件的 SHA-256 与已公布的校验和进行比较，然后从解压目录运行 `Invoke-WindowsDiagnostics.ps1`。参见[手动下载与验证](../usage.md#manual-download-and-verification)（英文）。
+**手动下载与验证：** [下载 ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.4/windows-diagnostics-toolkit-v0.2.0-beta.4.zip) · [SHA-256 校验和](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.4/windows-diagnostics-toolkit-v0.2.0-beta.4.zip.sha256) · [发布说明](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.4)。解压前先将归档文件的 SHA-256 与已公布的校验和进行比较，然后从解压目录运行 `Invoke-WindowsDiagnostics.ps1`。参见[手动下载与验证](../usage.md#manual-download-and-verification)（英文）。
 
 在终端支持交互输入的情况下，不带参数启动会打开交互式终端界面（TUI）。推荐诊断项目、隐私模式和 Markdown 导出默认启用。
 
@@ -34,7 +34,7 @@ irm https://wdt.digital/run.ps1 | iex
 
 | 模块 | 收集的数据 |
 | --- | --- |
-| System | Windows、硬件、内存和运行时长 |
+| System | Windows、硬件、GPU 驱动程序信息、设备问题、内存和运行时长 |
 | Security | Defender、防火墙、安全启动（Secure Boot）、TPM 和 BitLocker |
 | Performance | CPU、内存、分页文件和进程活动 |
 | Network | 网络适配器、DNS、路由、代理和连通性 |

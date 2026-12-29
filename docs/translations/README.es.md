@@ -3,7 +3,7 @@
 [English](../../README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · **Español** · [Français](README.fr.md) · [Português (Brasil)](README.pt-br.md) · [简体中文](README.zh-cn.md) · [日本語](README.ja.md)
 
 [![PowerShell Validation](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml/badge.svg)](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml)
-[![Release](https://img.shields.io/badge/release-v0.2.0--beta.3-orange)](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3)
+[![Release](https://img.shields.io/badge/release-v0.2.0--beta.4-orange)](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.4)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](../../LICENSE)
 
 > Solo se ha traducido la documentación. La interfaz, los parámetros y las etiquetas de los informes de la herramienta siguen estando en inglés. Las traducciones adicionales no se incluyen en el ZIP de la versión.
@@ -22,11 +22,11 @@ Requiere Windows 10/11 y Windows PowerShell 5.1 o PowerShell 7+. No necesita mó
 irm https://wdt.digital/run.ps1 | iex
 ```
 
-El script de inicio descarga la versión fija `v0.2.0-beta.3`, verifica el SHA-256 del archivo ZIP y ejecuta la herramienta desde una carpeta temporal sin instalarla.
+El script de inicio descarga la versión fija `v0.2.0-beta.4`, verifica el SHA-256 del archivo ZIP y ejecuta la herramienta desde una carpeta temporal sin instalarla.
 
 **Límite de confianza:** la verificación SHA-256 protege el ZIP descargado de la versión, no `run.ps1`. En sistemas sensibles, revisar primero el código del script de inicio; véase [instalación y revisión del código](../usage.md#installation) (EN).
 
-**Descarga y verificación manuales:** [Descargar ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip) · [Suma SHA-256](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip.sha256) · [Notas de la versión](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3). Comparar el SHA-256 del archivo con la suma publicada antes de extraerlo y, a continuación, ejecutar `Invoke-WindowsDiagnostics.ps1` desde la carpeta extraída. Véase [descarga y verificación manuales](../usage.md#manual-download-and-verification) (EN).
+**Descarga y verificación manuales:** [Descargar ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.4/windows-diagnostics-toolkit-v0.2.0-beta.4.zip) · [Suma SHA-256](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.4/windows-diagnostics-toolkit-v0.2.0-beta.4.zip.sha256) · [Notas de la versión](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.4). Comparar el SHA-256 del archivo con la suma publicada antes de extraerlo y, a continuación, ejecutar `Invoke-WindowsDiagnostics.ps1` desde la carpeta extraída. Véase [descarga y verificación manuales](../usage.md#manual-download-and-verification) (EN).
 
 Al ejecutar la herramienta sin parámetros, se abre la interfaz interactiva de terminal (TUI) si hay entrada de terminal disponible. Los diagnósticos recomendados, el modo de privacidad y la exportación a Markdown están habilitados de forma predeterminada.
 
@@ -34,7 +34,7 @@ Al ejecutar la herramienta sin parámetros, se abre la interfaz interactiva de t
 
 | Módulo | Datos recopilados |
 | --- | --- |
-| System | Windows, hardware, memoria y tiempo de actividad |
+| System | Windows, hardware, datos del controlador de GPU, problemas de dispositivos, memoria y tiempo de actividad |
 | Security | Defender, firewall, Secure Boot, TPM y BitLocker |
 | Performance | CPU, memoria, archivo de paginación y actividad de procesos |
 | Network | Adaptadores, DNS, rutas, proxy y conectividad |
