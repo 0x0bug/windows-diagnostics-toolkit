@@ -317,9 +317,10 @@ function Read-HighSignalEvents {
     }
 }
 
-function Read-WheaEventContext {
+function Read-WheaEventSample {
     param(
         [Parameter(Mandatory = $true)][datetime]$StartTime,
+        [Parameter(Mandatory = $true)][int[]]$Levels,
         [Nullable[datetime]]$EndTime = $null,
         [int]$Limit = 20
     )
@@ -331,7 +332,7 @@ function Read-WheaEventContext {
         $filter = @{
             LogName = 'System'
             ProviderName = 'Microsoft-Windows-WHEA-Logger'
-            Level = @(1, 2, 3)
+            Level = $Levels
             StartTime = $StartTime
         }
         if ($null -ne $EndTime) { $filter.EndTime = [datetime]$EndTime }
@@ -340,7 +341,7 @@ function Read-WheaEventContext {
         $endUtc = if ($null -eq $EndTime) { $null } else { ([datetimeoffset]$EndTime).UtcDateTime }
         $matching = @($rows | Where-Object {
             $_.LogName -ieq 'System' -and $_.ProviderName -ieq 'Microsoft-Windows-WHEA-Logger' -and
-            $_.Level -in @(1, 2, 3) -and $null -ne $_.TimeCreated -and
+            $_.Level -in $Levels -and $null -ne $_.TimeCreated -and
             ([datetimeoffset]$_.TimeCreated).UtcDateTime -ge $startUtc -and ($null -eq $endUtc -or ([datetimeoffset]$_.TimeCreated).UtcDateTime -lt $endUtc)
         } | Sort-Object -Property TimeCreated -Descending)
         return [pscustomobject]@{ Events = @($matching | Select-Object -First $Limit); Capped = ($rows.Count -gt $Limit); Error = $null }
@@ -353,31 +354,43 @@ function Read-WheaEventContext {
     }
 }
 
+function Read-WheaEventContext {
+    param(
+        [Parameter(Mandatory = $true)][datetime]$StartTime,
+        [Nullable[datetime]]$EndTime = $null,
+        [int]$Limit = 20
+    )
+
+    # A burst of warnings must never displace an older critical/error event.
+    $severe = Read-WheaEventSample -StartTime $StartTime -EndTime $EndTime -Levels 1,2 -Limit $Limit
+    $warnings = Read-WheaEventSample -StartTime $StartTime -EndTime $EndTime -Levels 3 -Limit $Limit
+    return [pscustomobject]@{ Severe = $severe; Warnings = $warnings }
+}
+
 function Write-WheaEventContext {
     param([Parameter(Mandatory = $true)]$Result)
 
     Write-Section 'WHEA Hardware Error Events (Context)'
-    if ($null -ne $Result.Error) {
-        Write-Host ('Unavailable: {0}' -f (ConvertTo-OneLineMessage -Message $Result.Error))
-        return
-    }
-
-    $wheaEvents = @($Result.Events)
-    $coverage = if ($Result.Capped) { 'sample capped; older matches may be omitted' } else { 'query window' }
-    Write-Host ('Collected WHEA events: {0} ({1})' -f $wheaEvents.Count, $coverage)
+    $criticalOrError = @($Result.Severe.Events)
+    $wheaEvents = @($criticalOrError + $Result.Warnings.Events)
+    $severeCount = if ($null -ne $Result.Severe.Error) { 'unavailable' } else { $criticalOrError.Count }
+    $warningCount = if ($null -ne $Result.Warnings.Error) { 'unavailable' } else { $Result.Warnings.Events.Count }
+    Write-Host ('Critical/error: {0}; warning: {1}' -f $severeCount, $warningCount)
+    if ($Result.Severe.Capped) { Write-Host 'Critical/error sample capped; older matches may be omitted.' }
+    if ($Result.Warnings.Capped) { Write-Host 'Warning sample capped; older matches may be omitted.' }
     if ($wheaEvents.Count -eq 0) {
+        if ($null -ne $Result.Severe.Error -or $null -ne $Result.Warnings.Error) { return }
         Write-Host 'No matching WHEA events returned; this does not establish hardware health.'
         return
     }
 
-    $criticalOrError = @($wheaEvents | Where-Object { $_.Level -in @(1, 2) })
-    Write-Host ('Critical/error: {0}; warning: {1}' -f $criticalOrError.Count, @($wheaEvents | Where-Object { $_.Level -eq 3 }).Count)
     foreach ($eventGroup in @($wheaEvents | Group-Object -Property Id, Level)) {
         $latest = $eventGroup.Group[0]
         Write-Host ('Event ID={0}; Level={1}; Count={2}; Last={3:o}' -f $latest.Id, $latest.Level, $eventGroup.Count, ([datetime]$latest.TimeCreated))
     }
     Write-Host 'Event levels are recorded evidence only; inspect the related event details before attributing a fault to hardware.'
     if ($criticalOrError.Count -gt 0) {
+        $coverage = if ($Result.Severe.Capped) { 'sample capped; older matches may be omitted' } else { 'query window' }
         $latestError = $criticalOrError[0]
         Write-WdtFinding -Severity WARN -Code 'EVENT_WHEA_HARDWARE_ERROR' -Message 'Windows recorded a WHEA hardware-error event at critical or error level. The cause is not established.' -Evidence ('Collected={0}; LatestId={1}; LatestTime={2:o}; Coverage={3}' -f $criticalOrError.Count, $latestError.Id, ([datetime]$latestError.TimeCreated), $coverage)
     }

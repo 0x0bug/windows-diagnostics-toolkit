@@ -474,7 +474,7 @@ Assert-Equal '0x80073D02' @(Get-EventErrorCodes $localizedUpdateText)[0] 'Locali
 Assert-Equal '0x80070005' @(Get-EventErrorCodes 'Update failed with error 0x80070005.')[0] 'An English error HRESULT without a code label must be parsed.'
 Assert-Equal 0 @(Get-EventErrorCodes 'Error details 0x1234; terror 0x4321; error 15.').Count 'Do not extract unlabelled metadata or generic decimal text.'
 
-Import-TestFunctions $eventsScript @('Read-WheaEventContext','Write-WheaEventContext','Write-Section')
+Import-TestFunctions $eventsScript @('Read-WheaEventSample','Read-WheaEventContext','Write-WheaEventContext','Write-Section')
 $wheaContext = & {
     $fixtureNow=Get-Date
     function Get-WinEvent {
@@ -482,25 +482,48 @@ $wheaContext = & {
         param([hashtable]$FilterHashtable, [int]$MaxEvents)
         Assert-Equal 'Microsoft-Windows-WHEA-Logger' $FilterHashtable.ProviderName 'The hardware error lookup must be scoped by provider.'
         Assert-Equal 3 $MaxEvents 'Read at most limit + 1 events to detect a cap.'
-        @(1,2,3) | ForEach-Object {
-            [pscustomobject]@{ ProviderName='Microsoft-Windows-WHEA-Logger'; Id=19; Level=3; LogName='System'; TimeCreated=$fixtureNow.AddMinutes(-$_) }
-        }
+        $entries = @(
+            1..25 | ForEach-Object {
+                [pscustomobject]@{ ProviderName='Microsoft-Windows-WHEA-Logger'; Id=19; Level=3; LogName='System'; TimeCreated=$fixtureNow.AddMinutes(-$_) }
+            }
+            [pscustomobject]@{ ProviderName='Microsoft-Windows-WHEA-Logger'; Id=18; Level=2; LogName='System'; TimeCreated=$fixtureNow.AddMinutes(-30) }
+        )
+        $entries | Where-Object { $_.Level -in $FilterHashtable.Level } | Select-Object -First $MaxEvents
     }
     Read-WheaEventContext -StartTime $fixtureNow.AddHours(-1) -Limit 2
 }
-Assert-True $wheaContext.Capped 'WHEA cap must be explicit.'
-Assert-Equal 2 @($wheaContext.Events).Count 'WHEA report must retain only the requested bounded sample.'
+Assert-True ($wheaContext.Warnings.Capped -and -not $wheaContext.Severe.Capped) 'WHEA limits must be independent.'
+Assert-Equal 2 $wheaContext.Warnings.Events.Count 'The warning sample must be bounded.'
+Assert-Equal 1 $wheaContext.Severe.Events.Count 'Recent warnings must not displace an older WHEA error.'
+$wheaFloodText = (Write-WheaEventContext -Result $wheaContext 6>&1) -join "`n"
+Assert-Equal 1 ([regex]::Matches($wheaFloodText, 'EVENT_WHEA_HARDWARE_ERROR')).Count 'A warning flood must retain one hardware error finding.'
+Assert-True ($wheaFloodText.Contains('LatestId=18') -and $wheaFloodText.Contains('Warning sample capped')) 'Retain the error ID and disclose the warning cap.'
 $wheaUnavailable = & {
     function Get-WinEvent { throw 'Fixture WHEA source unavailable.' }
     Read-WheaEventContext -StartTime (Get-Date).AddHours(-1)
 }
-Assert-True ($null -ne $wheaUnavailable.Error) 'Missing WHEA source must not look like a healthy empty inventory.'
+Assert-True ($null -ne $wheaUnavailable.Severe.Error -and $null -ne $wheaUnavailable.Warnings.Error) 'Missing WHEA source must not look like a healthy empty inventory.'
 $wheaEmpty = & {
     function Get-WinEvent { }
     Read-WheaEventContext -StartTime (Get-Date).AddHours(-1)
 }
-Assert-Equal 0 @($wheaEmpty.Events).Count 'Available source with no events must be empty.'
-Assert-True ($null -eq $wheaEmpty.Error -and -not $wheaEmpty.Capped) 'An empty WHEA query must not invent a source failure.'
+foreach ($sample in @($wheaEmpty.Severe, $wheaEmpty.Warnings)) {
+    Assert-Equal 0 $sample.Events.Count 'Available source with no events must be empty.'
+    Assert-True ($null -eq $sample.Error -and -not $sample.Capped) 'An empty WHEA query must not invent a source failure.'
+}
+$partialWhea = & {
+    function Get-WinEvent {
+        [CmdletBinding()] param([hashtable]$FilterHashtable,[int]$MaxEvents)
+        if (3 -in $FilterHashtable.Level) { throw 'Fixture warning query failed.' }
+        [pscustomobject]@{ProviderName='Microsoft-Windows-WHEA-Logger'; Id=18; Level=1; LogName='System'; TimeCreated=(Get-Date).AddMinutes(-5)}
+    }
+    Read-WheaEventContext -StartTime (Get-Date).AddHours(-1)
+}
+$partialText = (Write-WheaEventContext -Result $partialWhea 6>&1) -join "`n"
+Assert-True ($partialText.Contains('warning: unavailable') -and $partialText.Contains('EVENT_WHEA_HARDWARE_ERROR')) 'A failed warning query must preserve critical events.'
+$warningsOnly = [pscustomobject]@{ Severe=$wheaUnavailable.Severe; Warnings=$wheaContext.Warnings }
+$warningsText = (Write-WheaEventContext -Result $warningsOnly 6>&1) -join "`n"
+Assert-True ($warningsText.Contains('Critical/error: unavailable; warning: 2') -and -not $warningsText.Contains('EVENT_WHEA_HARDWARE_ERROR')) 'Warnings must stay contextual when the critical/error query fails.'
 
 $wheaModuleText = @(& {
     $fixtureNow=Get-Date

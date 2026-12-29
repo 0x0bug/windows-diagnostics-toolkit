@@ -154,11 +154,11 @@ function Get-DisplayAdapterInventory {
         if ($version) { $adapter.DriverVersion = $version }
     }
 
-    return [pscustomobject]@{ Adapters = $adapters.ToArray(); Sources = @($pnp, $video, $drivers) }
+    return [pscustomobject]@{ Adapters = $adapters.ToArray(); Sources = @($pnp, $video, $drivers); DisplayDevices = $pnp.Rows }
 }
 
 function Write-DisplayAdapterInventory {
-    $inventory = Get-DisplayAdapterInventory
+    param([Parameter(Mandatory = $true)]$Inventory)
 
     Write-Section 'Graphics Adapters'
     foreach ($source in $inventory.Sources) {
@@ -190,9 +190,6 @@ function Write-DisplayAdapterInventory {
             Write-Host ('  Driver provider : {0}' -f $provider)
             Write-Host ('  Driver version  : {0}' -f $version)
             Write-Host ('  Problem code    : {0}' -f $code)
-
-            # The existing Device Manager context below owns problem findings;
-            # do not count graphics problems twice or flag disabled/absent devices.
         }
     }
 }
@@ -219,20 +216,37 @@ function Convert-CimDateTime {
 }
 
 function Get-PnpProblemContext {
+    param([object[]]$DisplayDevices = @())
+
     # Query only devices with nonzero ConfigManagerErrorCode; verify presence
     # independently, and do not treat disabled or non-present entries as faults.
     # https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pnpentity
+    $queryError = $null
     try {
-        $rows = @(Get-CimInstance -ClassName Win32_PnPEntity -Filter 'Present = TRUE AND ConfigManagerErrorCode <> 0' -Property Name, Present, ConfigManagerErrorCode -ErrorAction Stop | Select-Object -First 101)
+        $rows = @(Get-CimInstance -ClassName Win32_PnPEntity -Filter 'Present = TRUE AND ConfigManagerErrorCode <> 0' -Property Name, DeviceID, PNPDeviceID, Present, ConfigManagerErrorCode -ErrorAction Stop | Select-Object -First 101)
     }
     catch {
-        return [pscustomobject]@{ Problems = @(); OtherCount = 0; UnknownCount = 0; Capped = $false; Error = $_.Exception.Message }
+        $rows = @()
+        $queryError = $_.Exception.Message
     }
 
     $problems = New-Object System.Collections.Generic.List[object]
     $otherCount = 0
     $unknownCount = 0
-    foreach ($device in @($rows | Select-Object -First 100)) {
+    # Keep the newer device query authoritative for overlapping instances.
+    # Reuse only explicit display PnP observations, never video-only records.
+    $selectedCodes = @(1, 10, 12, 28, 31, 37, 39, 43, 48, 52)
+    $displayProblems = @($DisplayDevices | Where-Object {
+        $_.Present -is [bool] -and $_.Present -and [string]$_.ConfigManagerErrorCode -in $selectedCodes
+    })
+    $seen = @{}
+    foreach ($device in (@($rows | Select-Object -First 100) + $displayProblems)) {
+        $instanceId = [string]$device.DeviceID
+        if (-not $instanceId) { $instanceId = [string]$device.PNPDeviceID }
+        if ($instanceId) {
+            if ($seen.ContainsKey($instanceId)) { continue }
+            $seen[$instanceId] = $true
+        }
         $code = if ([string]$device.ConfigManagerErrorCode -match '^\d+$') { [string]$device.ConfigManagerErrorCode -as [int] } else { $null }
         if ($null -eq $code -or $device.Present -isnot [bool]) {
             $unknownCount++
@@ -241,7 +255,7 @@ function Get-PnpProblemContext {
         if ($code -eq 0) { continue }
         # A narrow set of Device Manager codes describes a current device or
         # driver problem; skip other codes (disabled, absent, pending, etc.).
-        if (-not $device.Present -or $code -notin @(1, 10, 12, 28, 31, 37, 39, 43, 48, 52)) {
+        if (-not $device.Present -or $code -notin $selectedCodes) {
             $otherCount++
             continue
         }
@@ -249,21 +263,25 @@ function Get-PnpProblemContext {
         if (-not $name -or $name -match '\\') { $name = 'Unknown device' }
         $problems.Add([pscustomobject]@{ Name = $name; Code = $code })
     }
-    return [pscustomobject]@{ Problems = @($problems.ToArray()); OtherCount = $otherCount; UnknownCount = $unknownCount; Capped = ($rows.Count -gt 100); Error = $null }
+    return [pscustomobject]@{ Problems = @($problems.ToArray()); OtherCount = $otherCount; UnknownCount = $unknownCount; Capped = ($rows.Count -gt 100); Error = $queryError }
 }
 
 function Write-PnpProblemContext {
     param([Parameter(Mandatory = $true)]$Result)
 
     Write-Section 'Device Manager Problems (Context)'
-    if ($null -ne $Result.Error) {
-        Write-Host 'Device problem inventory: unavailable.'
-        return
-    }
     $problems = @($Result.Problems)
-    $coverage = if ($Result.Capped) { 'sample capped; additional devices may not be shown' } else { 'query result' }
+    $coverage = if ($null -ne $Result.Error) {
+        Write-Host 'Device problem inventory: unavailable.'
+        if ($problems.Count -eq 0) { return }
+        'display PnP inventory only'
+    }
+    elseif ($Result.Capped) { 'sample capped; additional devices may not be shown' }
+    else { 'query result' }
     Write-Host ('Present devices with selected problem codes: {0} ({1})' -f $problems.Count, $coverage)
-    Write-Host ('Other returned nonzero results (context only): {0}; Unknown presence or code: {1}' -f $Result.OtherCount, $Result.UnknownCount)
+    if ($null -eq $Result.Error) {
+        Write-Host ('Other returned nonzero results (context only): {0}; Unknown presence or code: {1}' -f $Result.OtherCount, $Result.UnknownCount)
+    }
     if ($problems.Count -gt 0) {
         $shown = @($problems | Select-Object -First 10)
         foreach ($device in $shown) { Write-Host ('Device: {0}; Problem code: {1}' -f $device.Name, $device.Code) }
@@ -333,7 +351,8 @@ else {
     Write-WdtFinding -Severity 'WARN' -Code 'SYSTEM_MEMORY_UNAVAILABLE' -Message 'Physical memory details are unavailable.' -Evidence 'Source: Win32_ComputerSystem'
 }
 
-Write-DisplayAdapterInventory
+$displayInventory = Get-DisplayAdapterInventory
+Write-DisplayAdapterInventory -Inventory $displayInventory
 
 Write-Section 'System Drive'
 if ($null -ne $systemDisk) {
@@ -352,4 +371,4 @@ else {
 }
 
 # Display-only inventory: the System snapshot schema remains OS-version facts.
-Write-PnpProblemContext -Result (Get-PnpProblemContext)
+Write-PnpProblemContext -Result (Get-PnpProblemContext -DisplayDevices $displayInventory.DisplayDevices)

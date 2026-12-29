@@ -240,7 +240,7 @@ Write-Output ('queries='+$global:queryCount)
     Assert-Equal 2 $events.Data.Evidence.Count 'Data window must include start and exclude end, even when a source ignores bounds.'
     Assert-Equal '200' $events.Data.Evidence[0].RecordId 'Event source reference was lost.'
     Assert-Equal high-signals $events.Data.Evidence[1].SourceId 'A signal supplied only by the signal query must retain its actual source.'
-    Assert-True (($events.OutputLines -join '') -match 'queries=4') 'Event export must reuse three existing data queries plus one bounded display-only WHEA query.'
+    Assert-True (($events.OutputLines -join '') -match 'queries=5') 'Event export must reuse three data queries plus two independently bounded display-only WHEA queries.'
     Assert-True (($events.OutputLines -join '') -match 'Time window \[UTC\).*2026-11-02T12:00:00.*2026-11-02T13:00:00') 'Opt-in event report did not show the effective data window.'
 
     # Reuse the actual Events collector fixture through the real runner and

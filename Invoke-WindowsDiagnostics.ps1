@@ -312,7 +312,10 @@ function Protect-WdtDiagnosticResults {
         }
 
         $result.Command = Protect-WdtText -Text ([string]$result.Command) -Context $Context
-        $result.OutputLines = @($result.OutputLines | ForEach-Object { Protect-WdtText -Text ([string]$_) -Context $Context })
+        $systemOutput = $result.Title -ceq 'System Information'
+        $result.OutputLines = @($result.OutputLines | ForEach-Object {
+            Protect-WdtText -Text ([string]$_) -Context $Context -SystemOutput:$systemOutput
+        })
         $result.ErrorLines = @($result.ErrorLines | ForEach-Object { Protect-WdtText -Text ([string]$_) -Context $Context })
 
         foreach ($finding in @($result.Findings)) {

@@ -29,13 +29,24 @@ function Invoke-SystemFixture {
             'Win32_PnPEntity' {
                 if ($Filter -eq 'Present = TRUE AND ConfigManagerErrorCode <> 0') {
                     if ($Scenario -eq 'Mixed') {
-                        [pscustomobject]@{Name='Shared GPU'; Present=$true; ConfigManagerErrorCode=43}
+                        [pscustomobject]@{Name='Shared GPU'; DeviceID=$presentId.ToLowerInvariant(); Present=$true; ConfigManagerErrorCode=43}
                         [pscustomobject]@{Name='Disabled GPU'; Present=$true; ConfigManagerErrorCode=22}
                     }
-                    if ($Scenario -eq 'Unavailable') { throw "Failed to read device $presentId" }
+                    if ($Scenario -in @('Unavailable','ProblemQueryFailed')) { throw "Failed to read device $presentId" }
+                    if ($Scenario -eq 'ProblemQueryCapped') {
+                        [pscustomobject]@{Name='Shared GPU'; DeviceID=$otherId; Present=$true; ConfigManagerErrorCode=31}
+                        1..99 | ForEach-Object { [pscustomobject]@{Name="Disabled $_"; Present=$true; ConfigManagerErrorCode=22} }
+                        [pscustomobject]@{Name='Shared GPU'; DeviceID=$presentId; Present=$true; ConfigManagerErrorCode=43}
+                    }
                     return
                 }
                 Assert-True ($Filter -eq "ClassGuid='{4d36e968-e325-11ce-bfc1-08002be10318}'") 'PnP inventory must be scoped to the Display setup class.'
+                if ($Scenario -in @('ProblemQueryFailed','ProblemQueryCapped')) {
+                    [pscustomobject]@{Name='Shared GPU'; DeviceID=$presentId; Present=$true; ConfigManagerErrorCode=[uint32]43}
+                    [pscustomobject]@{Name='Historical GPU'; DeviceID=$historicalId; Present=$false; ConfigManagerErrorCode=31}
+                    [pscustomobject]@{Name='Unconfirmed GPU'; Present=$null; ConfigManagerErrorCode=10}
+                    [pscustomobject]@{Name='Disabled GPU'; Present=$true; ConfigManagerErrorCode=22}
+                }
                 if ($Scenario -eq 'Mixed') {
                     [pscustomobject]@{ Name = 'Shared GPU'; DeviceID = $presentId; Present = $true; ConfigManagerErrorCode = [uint32]43 }
                     [pscustomobject]@{ Name = 'Working GPU'; DeviceID = $otherId; Present = $true; ConfigManagerErrorCode = [uint32]0 }
@@ -94,6 +105,8 @@ try {
     $env:SystemDrive = 'C:'
     $env:WDT_DATA_PROTOCOL = $null
     $mixed = Invoke-SystemFixture 'Mixed'
+    $failedQuery = Invoke-SystemFixture 'ProblemQueryFailed'
+    $cappedQuery = Invoke-SystemFixture 'ProblemQueryCapped'
     $historical = Invoke-SystemFixture 'HistoricalOnly'
     $partial = Invoke-SystemFixture 'Partial'
     $fallback = Invoke-SystemFixture 'Fallback'
@@ -126,6 +139,13 @@ Assert-True ($mixed -match 'GPU\s+: Working GPU\n  Driver provider : Unknown\n  
 Assert-True ($mixed -match 'GPU\s+: Unnamed display adapter\n  Driver provider : Unknown\n  Driver version  : Unknown\n  Problem code    : Unknown') 'A raw device ID cannot be used as a name, and undefined properties must remain unknown.'
 Assert-True ($mixed -notmatch 'Controller alias|Driver-only Ghost|Wrong Provider') 'Supplemental sources duplicated records or emitted a driver-only device.'
 Assert-True (([regex]::Matches($mixed, 'SYSTEM_PNP_PROBLEM_DEVICE')).Count -eq 1 -and $mixed -notmatch 'SYSTEM_GPU_PROBLEM') 'A confirmed graphics problem must be included exactly once by the existing Device Manager finding.'
+Assert-True ($mixed.Contains('Collected devices=1; Problem codes=43;')) 'Overlapping instance IDs must be compared case-insensitively and counted once.'
+foreach ($report in @($failedQuery, $cappedQuery)) {
+    Assert-True (([regex]::Matches($report, 'SYSTEM_PNP_PROBLEM_DEVICE')).Count -eq 1) 'Keep one consolidated finding when the device inventory is incomplete.'
+    Assert-True ($report -notmatch 'PRIVATE-|VEN_1234') 'Device IDs and provider errors must stay internal.'
+}
+Assert-True ($failedQuery.Contains('Collected devices=1; Problem codes=43; Coverage=display PnP inventory only')) 'Only the present, affected GPU should survive the failed query.'
+Assert-True ($cappedQuery.Contains('Collected devices=2; Problem codes=31, 43; Coverage=sample capped')) 'Distinct instances with identical names must survive the general inventory cap.'
 Assert-True ($mixed -match 'GPU\s+: Disabled GPU\n  Driver provider : Unknown\n  Driver version  : Unknown\n  Problem code    : 22') 'A disabled adapter should be visible as context without a separate finding.'
 Assert-True ($mixed -notmatch 'Ambiguous Provider') 'Multiple driver records for one instance cannot establish a provider.'
 Assert-True ($capped -match 'Win32_PnPEntity: Capped \(64 records\)' -and $capped -match 'Present: 64 reported') 'Large inventory must be capped and marked explicitly.'

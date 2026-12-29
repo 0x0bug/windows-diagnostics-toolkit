@@ -342,7 +342,8 @@ function Protect-WdtKnownIdentityValue {
 function Protect-WdtText {
     param(
         [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text,
-        [Parameter(Mandatory = $true)]$Context
+        [Parameter(Mandatory = $true)]$Context,
+        [switch]$SystemOutput
     )
 
     if ([string]::IsNullOrEmpty($Text)) {
@@ -563,6 +564,12 @@ function Protect-WdtText {
         return $Candidate
     }
     $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category IP -Regex $ipv6CandidateRegex -Validator $ipv6Validator -TokenValueSelector $ipTokenValueSelector
+
+    # Only the exact numeric GPU version field can resemble a standalone IPv4
+    # address. Never exempt free text, event messages or other output streams.
+    if ($SystemOutput -and $Text -cmatch '\A  Driver version  : [0-9]{1,5}(?:\.[0-9]{1,5}){3}\z') {
+        return $protectedText
+    }
 
     $ipv4CandidatePattern = '(?<![0-9A-Z_.])(?:\d{1,3}\.){3}\d{1,3}(?![0-9A-Z_]|\.[0-9])'
     $ipv4CandidateRegex = New-Object System.Text.RegularExpressions.Regex(
