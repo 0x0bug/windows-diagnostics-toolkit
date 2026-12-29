@@ -3,7 +3,7 @@
 [English](../../README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · **Français** · [Português (Brasil)](README.pt-br.md) · [简体中文](README.zh-cn.md) · [日本語](README.ja.md)
 
 [![PowerShell Validation](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml/badge.svg)](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml)
-[![Release](https://img.shields.io/badge/release-v0.2.0--beta.3-orange)](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3)
+[![Release](https://img.shields.io/badge/release-v0.2.0--beta.4-orange)](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.4)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](../../LICENSE)
 
 > Seule la documentation est traduite. L'interface, les paramètres et les libellés des rapports générés par l'outil restent en anglais. Les traductions supplémentaires ne sont pas incluses dans le ZIP de la version.
@@ -22,11 +22,11 @@ Nécessite Windows 10/11 et Windows PowerShell 5.1 ou PowerShell 7+. Aucun modul
 irm https://wdt.digital/run.ps1 | iex
 ```
 
-Le script de lancement télécharge la version précise `v0.2.0-beta.3`, vérifie l'empreinte SHA-256 du ZIP et exécute l'outil depuis un répertoire temporaire, sans installation.
+Le script de lancement télécharge la version précise `v0.2.0-beta.4`, vérifie l'empreinte SHA-256 du ZIP et exécute l'outil depuis un répertoire temporaire, sans installation.
 
 **Limite de confiance :** la vérification SHA-256 protège le ZIP téléchargé de la version, et non `run.ps1`. Sur les systèmes sensibles, examiner d'abord le script de lancement ; voir [installation et examen du code source](../usage.md#installation) (EN).
 
-**Téléchargement et vérification manuels :** [Télécharger le ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip) · [Somme de contrôle SHA-256](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip.sha256) · [Notes de version](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3). Comparer le SHA-256 de l'archive à la somme de contrôle publiée avant de l'extraire, puis lancer `Invoke-WindowsDiagnostics.ps1` depuis le répertoire extrait. Voir [téléchargement et vérification manuels](../usage.md#manual-download-and-verification) (EN).
+**Téléchargement et vérification manuels :** [Télécharger le ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.4/windows-diagnostics-toolkit-v0.2.0-beta.4.zip) · [Somme de contrôle SHA-256](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.4/windows-diagnostics-toolkit-v0.2.0-beta.4.zip.sha256) · [Notes de version](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.4). Comparer le SHA-256 de l'archive à la somme de contrôle publiée avant de l'extraire, puis lancer `Invoke-WindowsDiagnostics.ps1` depuis le répertoire extrait. Voir [téléchargement et vérification manuels](../usage.md#manual-download-and-verification) (EN).
 
 Un lancement sans paramètre ouvre l'interface interactive du terminal (TUI) lorsque la saisie au terminal est disponible. Les diagnostics recommandés, le mode de confidentialité et l'export Markdown sont activés par défaut.
 
@@ -34,7 +34,7 @@ Un lancement sans paramètre ouvre l'interface interactive du terminal (TUI) lor
 
 | Module | Informations collectées |
 | --- | --- |
-| System | Windows, matériel, mémoire et durée de fonctionnement |
+| System | Windows, matériel, informations sur le pilote GPU, problèmes de périphériques, mémoire et durée de fonctionnement |
 | Security | Defender, pare-feu, Secure Boot, TPM et BitLocker |
 | Performance | CPU, mémoire, fichier d'échange et activité des processus |
 | Network | Cartes réseau, DNS, routes, proxy et accessibilité du réseau |

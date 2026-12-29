@@ -161,13 +161,13 @@ Administrator rights are optional. Some Windows data sources expose less detail 
 
 ## Installation
 
-The public `v0.2.0-beta.3` prerelease is available through the fixed-release bootstrap:
+The public `v0.2.0-beta.4` prerelease is available through the fixed-release bootstrap:
 
 ```powershell
 irm https://wdt.digital/run.ps1 | iex
 ```
 
-The bootstrap downloads the `v0.2.0-beta.3` ZIP and its `.sha256` file from the [GitHub prerelease](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3). It verifies the ZIP before extraction and launches it in a child PowerShell process only when the hash matches. A mismatch stops the bootstrap before anything is extracted or executed, and no files are installed permanently.
+The bootstrap downloads the `v0.2.0-beta.4` ZIP and its `.sha256` file from the [GitHub prerelease](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.4). It verifies the ZIP before extraction and launches it in a child PowerShell process only when the hash matches. A mismatch stops the bootstrap before anything is extracted or executed, and no files are installed permanently.
 
 The repository bootstrap sets `Invoke-WebRequest -TimeoutSec 60` for each ZIP and checksum request. It also sets `OperationTimeoutSeconds` to 60 when that parameter is supported. That stream read timeout limits inactivity between reads; it is not an overall download deadline. A timeout stops the bootstrap before extraction or execution and removes its temporary directory.
 
@@ -194,12 +194,12 @@ No installation step is required.
 
 If you prefer not to execute a downloaded bootstrap, use the pinned GitHub prerelease archive and checksum:
 
-1. Download the [release ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip) and its [SHA-256 checksum](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip.sha256) from GitHub Releases.
+1. Download the [release ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.4/windows-diagnostics-toolkit-v0.2.0-beta.4.zip) and its [SHA-256 checksum](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.4/windows-diagnostics-toolkit-v0.2.0-beta.4.zip.sha256) from GitHub Releases.
 2. In the directory containing both files, compute the archive hash and display the published checksum:
 
 ```powershell
-Get-FileHash .\windows-diagnostics-toolkit-v0.2.0-beta.3.zip -Algorithm SHA256
-Get-Content .\windows-diagnostics-toolkit-v0.2.0-beta.3.zip.sha256
+Get-FileHash .\windows-diagnostics-toolkit-v0.2.0-beta.4.zip -Algorithm SHA256
+Get-Content .\windows-diagnostics-toolkit-v0.2.0-beta.4.zip.sha256
 ```
 
 3. Compare the SHA-256 hex values (case-insensitive). If they differ, stop. A matching checksum checks file integrity but does not independently establish who produced the archive.
@@ -406,7 +406,7 @@ Internal finding protocol markers are removed before TXT and Markdown reports ar
 
 ### System Information
 
-Collects operating system, CPU, memory, GPU, uptime, and system-drive information. The Graphics Adapters section in current source builds reports presence, driver provider and version, and Windows problem codes for display devices. Records are joined by instance ID in memory only, with bounded queries and explicit unknown or incomplete results. Driver-only records do not establish device presence, and a version alone does not establish that a driver is up to date. Graphics problem codes are context; confirmed selected findings remain in the Device Manager section. A bounded Device Manager context check reports selected nonzero problem codes for explicitly present devices (such as missing drivers or a device that cannot start). Disabled, absent, pending and unrecognized states do not independently create findings. Unknown or unavailable source data and capped results stay explicit. This additional text context does not extend the System snapshot schema.
+Collects operating system, CPU, memory, GPU, uptime, and system-drive information. The Graphics Adapters section in v0.2.0-beta.4 and later reports presence, driver provider and version, and Windows problem codes for display devices. Records are joined by instance ID in memory only, with bounded queries and explicit unknown or incomplete results. Driver-only records do not establish device presence, and a version alone does not establish that a driver is up to date. Graphics problem codes are context; confirmed selected findings remain in the Device Manager section. A bounded Device Manager context check reports selected nonzero problem codes for explicitly present devices (such as missing drivers or a device that cannot start). Disabled, absent, pending and unrecognized states do not independently create findings. Unknown or unavailable source data and capped results stay explicit. This additional text context does not extend the System snapshot schema.
 
 ```powershell
 .\Invoke-WindowsDiagnostics.ps1 -System

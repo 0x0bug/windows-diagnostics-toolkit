@@ -3,7 +3,7 @@
 **Documentation:** English · [Русский](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.ru.md) · [Deutsch](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.de.md) · [Español](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.es.md) · [Français](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.fr.md) · [Português (Brasil)](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.pt-br.md) · [简体中文](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.zh-cn.md) · [日本語](https://github.com/0x0bug/windows-diagnostics-toolkit/blob/main/docs/translations/README.ja.md)
 
 [![PowerShell Validation](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml/badge.svg)](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml)
-[![Release](https://img.shields.io/badge/release-v0.2.0--beta.3-orange)](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3)
+[![Release](https://img.shields.io/badge/release-v0.2.0--beta.4-orange)](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.4)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 Windows Diagnostics Toolkit (WDT) is a free, open-source, read-only PowerShell diagnostic tool for Windows 10 and 11. It collects system health, performance, network, security, Event Log and crash evidence into one local Windows support report, with a findings summary and optional Privacy Mode.
@@ -20,11 +20,11 @@ Requires Windows 10/11 and Windows PowerShell 5.1 or PowerShell 7+. No third-par
 irm https://wdt.digital/run.ps1 | iex
 ```
 
-The bootstrap downloads the fixed `v0.2.0-beta.3` release, verifies the ZIP's SHA-256, and runs it from a temporary folder without installation.
+The bootstrap downloads the fixed `v0.2.0-beta.4` release, verifies the ZIP's SHA-256, and runs it from a temporary folder without installation.
 
 **Trust boundary:** SHA-256 verification protects the downloaded release ZIP, not `run.ps1`. Inspect the bootstrap first on sensitive systems; see [installation and source review](docs/usage.md#installation).
 
-**Manual download and verification:** [Download ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip) · [SHA-256 checksum](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip.sha256) · [Release notes](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3). Compare the archive's SHA-256 with the published checksum before extracting it, then launch `Invoke-WindowsDiagnostics.ps1` from the extracted directory. See [manual download and verification](docs/usage.md#manual-download-and-verification).
+**Manual download and verification:** [Download ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.4/windows-diagnostics-toolkit-v0.2.0-beta.4.zip) · [SHA-256 checksum](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.4/windows-diagnostics-toolkit-v0.2.0-beta.4.zip.sha256) · [Release notes](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.4). Compare the archive's SHA-256 with the published checksum before extracting it, then launch `Invoke-WindowsDiagnostics.ps1` from the extracted directory. See [manual download and verification](docs/usage.md#manual-download-and-verification).
 
 Running without switches opens the interactive TUI when terminal input is available. Recommended diagnostics, Privacy Mode, and Markdown export are enabled by default.
 
@@ -32,7 +32,7 @@ Running without switches opens the interactive TUI when terminal input is availa
 
 | Module | Evidence collected |
 | --- | --- |
-| System | Windows, hardware, memory and uptime |
+| System | Windows, hardware, GPU driver details, device problems, memory and uptime |
 | Security | Defender, Firewall, Secure Boot, TPM and BitLocker |
 | Performance | CPU, memory, pagefile and process activity |
 | Network | Adapters, DNS, routes, proxy and reachability |

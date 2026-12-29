@@ -3,7 +3,7 @@
 [English](../../README.md) · **Русский** · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [Português (Brasil)](README.pt-br.md) · [简体中文](README.zh-cn.md) · [日本語](README.ja.md)
 
 [![PowerShell Validation](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml/badge.svg)](https://github.com/0x0bug/windows-diagnostics-toolkit/actions/workflows/powershell-validation.yml)
-[![Release](https://img.shields.io/badge/release-v0.2.0--beta.3-orange)](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3)
+[![Release](https://img.shields.io/badge/release-v0.2.0--beta.4-orange)](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.4)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](../../LICENSE)
 
 > Переведена только документация. Интерфейс утилиты, параметры и текстовые метки отчётов остаются на английском. Дополнительные переводы не входят в ZIP релиза.
@@ -22,11 +22,11 @@ Windows Diagnostics Toolkit (WDT) — бесплатная утилита с о�
 irm https://wdt.digital/run.ps1 | iex
 ```
 
-Скрипт запуска загружает фиксированный релиз `v0.2.0-beta.3`, проверяет SHA-256 ZIP-архива и запускает утилиту из временной папки без установки.
+Скрипт запуска загружает фиксированный релиз `v0.2.0-beta.4`, проверяет SHA-256 ZIP-архива и запускает утилиту из временной папки без установки.
 
 **Границы доверия:** проверка SHA-256 защищает загруженный ZIP релиза, а не `run.ps1`. На системах, для которых безопасность особенно важна, сначала изучите исходный код скрипта запуска; см. [установку и проверку исходного кода](../usage.md#installation) (EN).
 
-**Ручная загрузка и проверка:** [Скачать ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip) · [Контрольная сумма SHA-256](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.3/windows-diagnostics-toolkit-v0.2.0-beta.3.zip.sha256) · [Примечания к релизу](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.3). Сравните SHA-256 архива с опубликованной контрольной суммой перед распаковкой, затем запустите `Invoke-WindowsDiagnostics.ps1` из распакованной папки. См. [ручную загрузку и проверку](../usage.md#manual-download-and-verification) (EN).
+**Ручная загрузка и проверка:** [Скачать ZIP](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.4/windows-diagnostics-toolkit-v0.2.0-beta.4.zip) · [Контрольная сумма SHA-256](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/download/v0.2.0-beta.4/windows-diagnostics-toolkit-v0.2.0-beta.4.zip.sha256) · [Примечания к релизу](https://github.com/0x0bug/windows-diagnostics-toolkit/releases/tag/v0.2.0-beta.4). Сравните SHA-256 архива с опубликованной контрольной суммой перед распаковкой, затем запустите `Invoke-WindowsDiagnostics.ps1` из распакованной папки. См. [ручную загрузку и проверку](../usage.md#manual-download-and-verification) (EN).
 
 Запуск без параметров открывает интерактивный терминальный интерфейс (TUI), если доступен ввод с терминала. По умолчанию включены рекомендуемые диагностические модули, режим приватности и экспорт в Markdown.
 
@@ -34,7 +34,7 @@ irm https://wdt.digital/run.ps1 | iex
 
 | Модуль | Собираемые сведения |
 | --- | --- |
-| System | Windows, оборудование, память и время работы после загрузки |
+| System | Windows, оборудование, данные видеодрайверов, проблемы устройств, память и время работы после загрузки |
 | Security | Defender, брандмауэр, Secure Boot, TPM и BitLocker |
 | Performance | CPU, память, файл подкачки и активность процессов |
 | Network | Адаптеры, DNS, маршруты, прокси и доступность сети |

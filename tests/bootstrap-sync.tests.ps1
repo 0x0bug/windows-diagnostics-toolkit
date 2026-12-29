@@ -23,7 +23,7 @@ $canonicalHash = (Get-FileHash -LiteralPath $canonicalBootstrap -Algorithm SHA25
 
 # The byte-for-byte bootstrap guarantee requires a repository-owned EOL policy:
 # without it, core.autocrlf=true checkouts produce CRLF and a different SHA-256.
-$expectedCanonicalBootstrapSha256 = '3b9ff3cb42cadebc33371f0d19a1d85909d18b0ffbfcb66c6004e56ba2701037'
+$expectedCanonicalBootstrapSha256 = '24f32af1abd899b066460b9fd1491cc2f7d8c3a324babe3b798154e9df48805a'
 $gitAttributesPath = Join-Path -Path $repositoryRoot -ChildPath '.gitattributes'
 Assert-True (Test-Path -LiteralPath $gitAttributesPath -PathType Leaf) 'Repository root is missing .gitattributes; the PowerShell LF policy must be repository-owned.'
 $gitAttributesLines = @(Get-Content -LiteralPath $gitAttributesPath)
