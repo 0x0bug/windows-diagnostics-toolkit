@@ -406,7 +406,7 @@ Internal finding protocol markers are removed before TXT and Markdown reports ar
 
 ### System Information
 
-Collects operating system, CPU, memory, GPU, uptime, and system-drive information. A bounded Device Manager context check reports selected nonzero problem codes for explicitly present devices (such as missing drivers or a device that cannot start). Disabled, absent, pending and unrecognized states do not independently create findings. Unknown or unavailable source data and capped results stay explicit. This additional text context does not extend the System snapshot schema.
+Collects operating system, CPU, memory, GPU, uptime, and system-drive information. The Graphics Adapters section in current source builds reports presence, driver provider and version, and Windows problem codes for display devices. Records are joined by instance ID in memory only, with bounded queries and explicit unknown or incomplete results. Driver-only records do not establish device presence, and a version alone does not establish that a driver is up to date. Graphics problem codes are context; confirmed selected findings remain in the Device Manager section. A bounded Device Manager context check reports selected nonzero problem codes for explicitly present devices (such as missing drivers or a device that cannot start). Disabled, absent, pending and unrecognized states do not independently create findings. Unknown or unavailable source data and capped results stay explicit. This additional text context does not extend the System snapshot schema.
 
 ```powershell
 .\Invoke-WindowsDiagnostics.ps1 -System
