@@ -371,4 +371,9 @@ else {
 }
 
 # Display-only inventory: the System snapshot schema remains OS-version facts.
-Write-PnpProblemContext -Result (Get-PnpProblemContext -DisplayDevices $displayInventory.DisplayDevices)
+$deviceContext = Get-PnpProblemContext -DisplayDevices $displayInventory.DisplayDevices
+Write-PnpProblemContext -Result $deviceContext
+if ($deviceContext.Error -or $deviceContext.Capped -or $null -eq $os -or $null -eq $computer -or
+    $null -eq $processor -or $null -eq $systemDisk -or @($displayInventory.Sources | Where-Object { $_.State -ne 'Complete' }).Count -gt 0) {
+    Write-WdtSourceLimit
+}

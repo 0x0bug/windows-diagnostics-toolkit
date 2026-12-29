@@ -678,6 +678,16 @@ function Get-WdtFindingNextCheck {
     }
 }
 
+# Emit only a fixed status and the runner's per-process nonce. Standalone
+# output keeps its existing human-readable source notes.
+function Write-WdtSourceLimit {
+    param([ValidateSet('Partial','Unavailable')][string]$Status = 'Partial')
+
+    if ($env:WDT_FINDING_PROTOCOL -eq '1' -and $env:WDT_FINDING_NONCE -cmatch '^[0-9a-f]{32}$') {
+        Write-Host ('@@WDT_COVERAGE@@{0}:{1}' -f $env:WDT_FINDING_NONCE, $Status)
+    }
+}
+
 function Write-WdtFinding {
     param(
         [Parameter(Mandatory = $true)]
@@ -809,7 +819,17 @@ function Resolve-WdtDiagnosticResult {
     $cleanOutputLines = New-Object System.Collections.Generic.List[string]
     $findings = New-Object System.Collections.Generic.List[object]
 
+    $limit = $null
+    $prefix = '@@WDT_COVERAGE@@' + $FindingNonce + ':'
     foreach ($line in @($Result.OutputLines)) {
+        if ($FindingNonce -and $line -ceq ($prefix + 'Unavailable')) {
+            $limit = 'Unavailable'
+            continue
+        }
+        if ($FindingNonce -and $line -ceq ($prefix + 'Partial')) {
+            if (-not $limit) { $limit = 'Partial' }
+            continue
+        }
         if (-not (Test-WdtFindingLine -Line $line -FindingNonce $FindingNonce)) {
             $cleanOutputLines.Add([string]$line)
             continue
@@ -835,6 +855,10 @@ function Resolve-WdtDiagnosticResult {
         $findings.Add((New-WdtFindingObject -Module $Result.Title -Severity 'OK' -Code 'MODULE_OK' -Message 'No findings.'))
     }
 
+    if ($Result.DataStatus -eq 'Unavailable' -or ($Result.DataStatus -eq 'Partial' -and -not $limit)) {
+        $limit = $Result.DataStatus
+    }
+    $Result | Add-Member -MemberType NoteProperty -Name SourceLimitation -Value $limit -Force
     $Result.OutputLines = @($cleanOutputLines.ToArray())
     if ($Result.PSObject.Properties.Name -contains 'Findings') {
         $Result.Findings = @($findings.ToArray())
@@ -879,6 +903,9 @@ function Get-WdtFindingsSummary {
 
     return [pscustomobject][ordered]@{
         OverallStatus = $overallStatus
+        SourceLimits  = @($Results | Where-Object { $_.SourceLimitation } | ForEach-Object {
+            '{0}={1}' -f $_.Title, $_.SourceLimitation
+        })
         ErrorCount    = $errors.Count
         WarningCount  = $warnings.Count
         OkModuleCount = $okItems.Count

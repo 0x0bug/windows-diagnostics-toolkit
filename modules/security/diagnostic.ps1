@@ -377,6 +377,7 @@ Write-Section 'Defender'
 $defender = Get-DefenderStatus
 if ($null -eq $defender.Status) {
     Write-Host 'Unavailable'
+    Write-WdtSourceLimit
     Write-WdtFinding -Severity WARN -Code 'SECURITY_DEFENDER_UNAVAILABLE' -Message 'Microsoft Defender status is unavailable.' -Evidence $defender.Error
 }
 else {
@@ -407,6 +408,7 @@ Write-Section 'Firewall Profiles'
 $firewall = Get-FirewallProfiles
 if ($null -ne $firewall.Error -or $firewall.Profiles.Count -eq 0) {
     Write-Host 'Unavailable'
+    Write-WdtSourceLimit
     Write-WdtFinding -Severity WARN -Code 'SECURITY_FIREWALL_UNAVAILABLE' -Message 'Firewall profile status is unavailable.' -Evidence $firewall.Error
 }
 else {
@@ -427,6 +429,7 @@ Write-Section 'Secure Boot'
 $secureBoot = Get-SecureBootStatus
 if (-not $secureBoot.Available) {
     Write-Host 'Unavailable'
+    Write-WdtSourceLimit
     Write-WdtFinding -Severity WARN -Code 'SECURITY_SECURE_BOOT_UNAVAILABLE' -Message 'Secure Boot status is unavailable.' -Evidence $secureBoot.Error
 }
 else {
@@ -441,6 +444,7 @@ Write-Section 'TPM'
 $tpm = Get-TpmStatus
 if ($null -eq $tpm.Status) {
     Write-Host 'Unavailable'
+    Write-WdtSourceLimit
     Write-WdtFinding -Severity WARN -Code 'SECURITY_TPM_UNAVAILABLE' -Message 'TPM status is unavailable.' -Evidence $tpm.Error
 }
 else {
@@ -463,6 +467,7 @@ Write-Section 'BitLocker'
 $bitLocker = Get-BitLockerVolumes
 if ($null -ne $bitLocker.Error -or $bitLocker.Volumes.Count -eq 0) {
     Write-Host 'Unavailable'
+    Write-WdtSourceLimit
     Write-WdtFinding -Severity WARN -Code 'SECURITY_BITLOCKER_UNAVAILABLE' -Message 'BitLocker volume status is unavailable.' -Evidence $bitLocker.Error
 }
 else {
@@ -485,6 +490,7 @@ else {
     }
 
     if ($partialVolumeCount -gt 0) {
+        Write-WdtSourceLimit
         Write-WdtFinding -Severity WARN -Code 'SECURITY_BITLOCKER_PARTIAL' -Message 'BitLocker data could not be fully collected for one or more volumes.' -Evidence ('Affected volumes: {0}' -f $partialVolumeCount)
     }
     if ($unprotectedVolumes.Count -gt 0) {

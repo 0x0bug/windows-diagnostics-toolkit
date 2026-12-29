@@ -49,6 +49,7 @@ function Write-PerformanceFindings {
         [string[]]$UnavailableSources = @()
     )
 
+    if ($UnavailableSources.Count -gt 0) { Write-WdtSourceLimit }
     foreach ($source in @($UnavailableSources)) {
         switch ($source) {
             'Memory' {

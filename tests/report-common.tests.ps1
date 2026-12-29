@@ -535,4 +535,22 @@ Assert-Equal 1 ([regex]::Matches(($mdLines -join "`n"),'Next check:').Count) 'Ma
 Assert-True (($txtLines -join "`n").Contains('w32tm /query /status')) 'Next check must be the specific read-only follow-up.'
 Assert-Equal 2 $hintSummary.WarningCount 'Next checks must not create additional findings.'
 
+$coveragePrefix = '@@WDT_COVERAGE@@' + $findingNonce + ':'
+$otherCoverage = '@@WDT_COVERAGE@@00000000000000000000000000000000:Partial'
+$limitedSource = Resolve-WdtDiagnosticResult -Result (New-TestDiagnosticResult -Title 'Events' -OutputLines @(
+    $otherCoverage, ($coveragePrefix + 'Partial'), ($coveragePrefix + 'Unavailable'), ($coveragePrefix + 'Partial')
+)) -FindingNonce $findingNonce
+Assert-Equal 1 $limitedSource.OutputLines.Count 'Valid source markers must be consumed.'
+Assert-Equal $otherCoverage $limitedSource.OutputLines[0] 'A different nonce was trusted.'
+$summary = Get-WdtFindingsSummary @($limitedSource)
+Assert-Equal OK $summary.OverallStatus 'Source availability must stay separate from findings.'
+Assert-Equal 'Events=Unavailable' $summary.SourceLimits[0] 'Partial coverage must not mask unavailability.'
+$txtLines.Clear()
+$mdLines.Clear()
+Add-TextFindingsSummary -Lines $txtLines -Summary $summary
+Add-MarkdownFindingsSummary -Lines $mdLines -Summary $summary
+foreach ($report in @(($txtLines -join ' '), ($mdLines -join ' '))) {
+    Assert-True ($report.Contains('Events=Unavailable') -and $report.Contains('collected data only')) 'Source coverage missing in findings summary.'
+}
+
 Write-Host 'Report common tests passed.'

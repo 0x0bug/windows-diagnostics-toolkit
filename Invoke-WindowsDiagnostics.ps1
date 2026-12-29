@@ -228,6 +228,9 @@ function Add-TextFindingsSummary {
     $Lines.Add('')
     $Lines.Add('== Findings Summary ==')
     $Lines.Add(('Overall status : {0}' -f $Summary.OverallStatus))
+    if ($Summary.SourceLimits.Count -gt 0) {
+        $Lines.Add(('Source limitations: {0}. Findings cover collected data only.' -f ($Summary.SourceLimits -join ', ')))
+    }
     $Lines.Add(('Errors         : {0}' -f $Summary.ErrorCount))
     $Lines.Add(('Warnings       : {0}' -f $Summary.WarningCount))
     $Lines.Add(('OK modules     : {0}' -f $Summary.OkModuleCount))
@@ -260,6 +263,9 @@ function Add-MarkdownFindingsSummary {
     $Lines.Add('## Findings Summary')
     $Lines.Add('')
     $Lines.Add(('- Overall status: `{0}`' -f $Summary.OverallStatus))
+    if ($Summary.SourceLimits.Count -gt 0) {
+        $Lines.Add(('- **Source limitations**: {0}. Findings cover collected data only.' -f ($Summary.SourceLimits -join ', ')))
+    }
     $Lines.Add(('- Errors: `{0}`' -f $Summary.ErrorCount))
     $Lines.Add(('- Warnings: `{0}`' -f $Summary.WarningCount))
     $Lines.Add(('- OK modules: `{0}`' -f $Summary.OkModuleCount))
@@ -380,6 +386,7 @@ function Invoke-WdtReport {
         [bool]$ExportMarkdown,
         [bool]$PrivacyMode,
         [bool]$SuppressConsoleOutput,
+        [bool]$ShowModuleProgress = $false,
         [int]$ModuleTimeoutSeconds = 180,
         [bool]$SaveSnapshot = $false
     )
@@ -409,6 +416,9 @@ function Invoke-WdtReport {
     $results = New-Object System.Collections.Generic.List[object]
     $collectionStartMs = $timer.ElapsedMilliseconds
     foreach ($check in $selectedChecks) {
+        if ($ShowModuleProgress) {
+            Show-WdtTuiProgress -Index ($results.Count + 1) -Total $selectedChecks.Count -Label $check.Label
+        }
         $scriptArguments = @(Get-WdtModuleInvocationArguments -Definition $check -CoreOptions $CoreOptions)
         $dataParameters=@{}
         if ($SaveSnapshot) { $dataParameters=@{CollectData=$true;ModuleId=$check.Id;DataStartUtc=$windowStart;DataEndUtc=$windowEnd} }
@@ -530,6 +540,7 @@ function Invoke-WdtReport {
         DisplayTextReportPath     = $displayTextReportPath
         DisplayMarkdownReportPath = if ($ExportMarkdown) { $displayMarkdownReportPath } else { $null }
         SnapshotPath              = $snapshotPath
+        SourceLimits              = $findingsSummary.SourceLimits
         WarningCount              = $findingsSummary.WarningCount
         ErrorCount                = $findingsSummary.ErrorCount
         SelectedCount             = $selectedChecks.Count

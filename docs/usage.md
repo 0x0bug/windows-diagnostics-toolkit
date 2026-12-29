@@ -42,6 +42,12 @@ identical-looking privacy tokens. If either input uses Privacy Mode, the new
 comparison inherits Privacy Mode; raw inputs are not rewritten. Use
 `-PrivacyMode` to request stricter output from two non-private inputs.
 
+The previously unlimited Windows Update log and dedicated event queries in
+beta.4 can be compared with the new limits (500 per update log and 128 each
+for IDs 41 and 55) when both queries completed with matching scopes and neither
+sample was truncated. Otherwise, check the source-specific `NotComparable`
+reason before interpreting a missing event.
+
 Comparison distinguishes `Changed`, `Added`, `Removed`, `NewlyObserved`,
 `InformationLost`, `InformationGained`, `NotComparable`, and
 `WindowedObservations`; unchanged facts appear only in the summary. An inventory
@@ -238,6 +244,7 @@ The initial state enables the recommended diagnostics, Privacy Mode, and Markdow
 | `Enter` | Activate `RUN DIAGNOSTICS`, output directory, or exit |
 | `A` | Select all diagnostic modules |
 | `R` | Restore the recommended module selection |
+| `O` on the result screen | Open the folder containing the saved TXT report |
 | `Esc` | Exit the TUI |
 
 The current selection and cursor position are preserved when the terminal is resized.
@@ -281,7 +288,7 @@ Remove-Item Env:WDT_TUI_LOGO -ErrorAction SilentlyContinue
 
 ### Running and result screens
 
-While diagnostics run, the TUI replaces the menu with a progress screen. Report-writing messages are suppressed so they do not corrupt the frame renderer.
+While diagnostics run, the TUI shows the current module and its position in the selection, for example `3/7  Performance snapshot`. Report-writing messages are suppressed so they do not corrupt the frame renderer.
 
 After collection completes, the result screen displays:
 
@@ -289,7 +296,12 @@ After collection completes, the result screen displays:
 - TXT and optional Markdown report paths, masked when Privacy Mode is enabled;
 - `WARN` and `ERROR` finding counts;
 - elapsed time;
-- controls for returning to the menu or exiting.
+- reported source limitations, including partial history;
+- controls for opening the report folder, returning to the menu or exiting.
+
+Press `O` to open the saved report folder in Explorer. This action uses the actual
+directory locally, while the result screen keeps privacy-safe paths. When direct
+key input is unavailable, type `O` and press Enter. No folder opens automatically.
 
 <p align="center">
   <img src="https://wdt.digital/assets/tui-result-real.png" alt="Windows Diagnostics Toolkit result screen after collection" width="100%">
@@ -397,6 +409,11 @@ Findings and collection metadata use these meanings:
 module exit. The report retains captured output and the TUI flags the partial result.
 
 Module completeness describes execution and output capture: `Success` with complete captured output maps to `Complete`; successful execution with incomplete output, non-zero exit, and timeout map to `Partial`; launch error and cancellation map to `Unavailable`. It does not infer source availability from finding-code names. Overall collection is `Unavailable` only when every module is unavailable, `Complete` only when every module is complete, and `Partial` otherwise. A completed process does not establish that every Windows data source was available.
+
+`Source limitations` lists modules that reported a missing source or a capped
+sample, even when execution is complete and there are no warning findings.
+Check the relevant module for details. An empty list cannot establish Windows
+health or guarantee that older records were retained.
 
 Overall severity follows `ERROR` > `WARN` > `OK`.
 
@@ -532,7 +549,10 @@ pwsh -NoProfile -File .\scripts\crash-hang-diagnostics.ps1 `
 
 Reads and groups recent Critical and Error events from the System and Application logs. Groups include provider, Event ID, level, count, first and last occurrence, and one representative message.
 
-The default lookback is 24 hours. Most Critical and Error events remain context. The dedicated System log queries each retain up to 128 records for their ID and severity (Kernel-Power 41 critical and NTFS 55 error), then verify the provider. Partial history identifies capped IDs. `EVENT_LOG_ASSESSMENT_UNAVAILABLE` appears only when the System log, Application log, and both dedicated signal queries are unavailable.
+The default lookback is 24 hours. Each primary log keeps up to `-MaxEvents`
+context events (default 50). One extra matching record detects truncation, so
+exactly 50 records still count as a complete query. TXT, Markdown and JSON
+use the same result. Most Critical and Error events remain context. The dedicated System log queries each retain up to 128 records for their ID and severity (Kernel-Power 41 critical and NTFS 55 error), then verify the provider. Partial history identifies capped IDs. `EVENT_LOG_ASSESSMENT_UNAVAILABLE` appears only when the System log, Application log, and both dedicated signal queries are unavailable.
 
 Two independent WHEA queries collect up to 20 critical/error events and up to 20 warnings. A burst of warnings cannot displace an older error from the summary. Only critical/error events can create a WHEA finding. Each query reports its own limit or availability issue. Event logs do not establish which physical component failed. The WHEA section is supplementary text, not an extension of the existing structured snapshot or incident schema.
 

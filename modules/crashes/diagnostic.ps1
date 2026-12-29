@@ -51,22 +51,24 @@ function Read-CrashEvents {
     )
 
     try {
-        return [pscustomobject]@{
-            Records = @(Get-WinEvent -FilterHashtable @{
+        $rows = @(Get-WinEvent -FilterHashtable @{
                     LogName      = $LogName
                     ProviderName = $ProviderName
                     Id           = $Id
                     StartTime    = $StartTime
                     EndTime      = $EndTime
-                } -MaxEvents $Limit -ErrorAction Stop)
+                } -MaxEvents ($Limit + 1) -ErrorAction Stop)
+        return [pscustomobject]@{
+            Records = @($rows | Select-Object -First $Limit)
+            Capped  = $rows.Count -gt $Limit
             Error   = $null
         }
     }
     catch {
         if ($_.FullyQualifiedErrorId -like '*NoMatchingEventsFound*') {
-            return [pscustomobject]@{ Records = @(); Error = $null }
+            return [pscustomobject]@{ Records = @(); Capped = $false; Error = $null }
         }
-        return [pscustomobject]@{ Records = @(); Error = $_.Exception.Message }
+        return [pscustomobject]@{ Records = @(); Capped = $false; Error = $_.Exception.Message }
     }
 }
 
@@ -97,11 +99,15 @@ function Read-ReliabilityRecords {
                     $known -and $time -ge $startUtc -and $time -le $endUtc
                 } |
                 Sort-Object -Property TimeGenerated -Descending |
-                Select-Object -First ($Limit * 4))
-        return [pscustomobject]@{ Records = $records; Error = $null }
+                Select-Object -First ($Limit * 4 + 1))
+        return [pscustomobject]@{
+            Records = @($records | Select-Object -First ($Limit * 4))
+            Capped = $records.Count -gt ($Limit * 4)
+            Error = $null
+        }
     }
     catch {
-        return [pscustomobject]@{ Records = @(); Error = $_.Exception.Message }
+        return [pscustomobject]@{ Records = @(); Capped = $false; Error = $_.Exception.Message }
     }
 }
 
@@ -472,7 +478,7 @@ if ($dataRequest.Enabled) {
     foreach ($inputSource in $dataInputs) {
         $sourceIndex++; $sourceId = 'crash-source-' + $sourceIndex
         $limit = if ($inputSource.Name -eq 'Reliability') { $MaxEvents * 4 } else { $MaxEvents }
-        $availability = Get-WdtDataAvailability $inputSource.Result.Error @($inputSource.Result.Records).Count $limit
+        $availability = if ($inputSource.Result.Capped) { 'Partial' } else { Get-WdtDataAvailability $inputSource.Result.Error }
         $dataSources.Add((New-WdtDataSource -Id $sourceId -Kind History -Scope $inputSource.Name -Availability $availability -QueryComplete ($availability -eq 'Available') -Truncated ($availability -eq 'Partial') -Limit $limit -StartUtc ([datetimeoffset]$startTime) -EndUtc ([datetimeoffset]$now) -Error $inputSource.Result.Error))
         foreach ($raw in @($inputSource.Result.Records)) {
             $origin = if ($inputSource.Name -eq 'Reliability') { 'Reliability' } else { 'EventLog' }
@@ -497,7 +503,12 @@ $bugCheckGroups = @($groups | Where-Object { $_.Kind -eq 'BugCheck' })
 $unavailableCrashEventSources = @($sources | Where-Object { $null -ne $_.Result.Error })
 
 if ($unavailableCrashEventSources.Count -eq $sources.Count -and $null -ne $reliability.Error) {
+    Write-WdtSourceLimit -Status Unavailable
     Write-WdtFinding -Severity WARN -Code 'CRASH_ASSESSMENT_UNAVAILABLE' -Message 'Crash and hang assessment could not be completed because all primary event and reliability sources were unavailable.' -Evidence ('EventSources={0}/{1} unavailable; ReliabilityMonitor=Unavailable' -f $unavailableCrashEventSources.Count, $sources.Count)
+}
+elseif ($unavailableCrashEventSources.Count -gt 0 -or $reliability.Error -or $reliability.Capped -or
+    @($sources | Where-Object { $_.Result.Capped }).Count -gt 0) {
+    Write-WdtSourceLimit
 }
 
 Write-Section 'Summary'
@@ -515,9 +526,11 @@ Write-Host ('Recent dump files   : {0}' -f $dumpMetadata.Dumps.Count)
 Write-Section 'Data Source Availability'
 foreach ($source in $sources) {
     if ($null -ne $source.Result.Error) { Write-Host ('{0}: Unavailable ({1})' -f $source.Name, $source.Result.Error) }
+    elseif ($source.Result.Capped) { Write-Host ('{0}: Partial; capped at {1} records' -f $source.Name, $MaxEvents) }
     else { Write-Host ('{0}: Available; Records={1}' -f $source.Name, @($source.Result.Records).Count) }
 }
 if ($null -ne $reliability.Error) { Write-Host ('Reliability Monitor: Unavailable ({0}); Event Log fallback remains active.' -f $reliability.Error) }
+elseif ($reliability.Capped) { Write-Host ('Reliability Monitor: Partial; capped at {0} records' -f ($MaxEvents * 4)) }
 else { Write-Host ('Reliability Monitor: Available; Records={0}' -f @($reliability.Records).Count) }
 
 Write-Section 'Application Crash and Hang Events'

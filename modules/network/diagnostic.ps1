@@ -636,6 +636,9 @@ else {
 }
 Write-Host ('Default route state: {0}' -f $defaultRouteState)
 $adapterInventoryState = if (-not $adapterResult.Available) { 'Unavailable' } elseif (-not $adapterResult.Complete) { 'Partial' } else { 'Available' }
+if ($adapterInventoryState -ne 'Available' -or $routeResult.Error -or -not $routeResult.Complete) {
+    Write-WdtSourceLimit
+}
 $classification = Get-NetworkReachabilityClassification -HasAdapter ($adapterConfigurations.Count -gt 0) -DefaultRouteState $defaultRouteState -DnsStatus $dnsResult -TcpStatus $tcpResult -ExternalTestsEnabled (-not $NoExternalNetworkTests) -AdapterInventoryState $adapterInventoryState
 Write-Host ('Overall reachability: {0}' -f $classification)
 if ($classification -eq 'Unreachable') {

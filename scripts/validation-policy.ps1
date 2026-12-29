@@ -785,6 +785,13 @@ function Get-WdtCommandSafetyIssue {
         return New-WdtSafetyIssue $CommandAst 'The report runner is only callable from the approved interactive session.'
     }
 
+    if ($leaf -eq 'Invoke-Item') {
+        if ((Test-WdtScriptPath $ScriptPath $RepositoryRoot 'scripts\tui.ps1') -and
+            (Get-WdtEnclosingFunctionName $CommandAst) -ceq 'Open-WdtTuiReportFolder' -and
+            $CommandAst.Extent.Text -ceq 'Invoke-Item -LiteralPath $directory.FullName -ErrorAction Stop') { return }
+        return New-WdtSafetyIssue $CommandAst 'Invoke-Item is only allowed for the reviewed report folder action.'
+    }
+
     if ($leaf -eq 'Read-Host') {
         if ((Test-WdtScriptPath $ScriptPath $RepositoryRoot 'scripts\tui.ps1') -and
             (Get-WdtEnclosingFunctionName $CommandAst) -ceq 'Invoke-WdtInteractiveSession' -and

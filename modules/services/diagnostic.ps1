@@ -589,6 +589,7 @@ $runningServices = @(
 )
 
 if ($null -ne $serviceInventory.Error) {
+    Write-WdtSourceLimit
     Write-WdtFinding -Severity WARN -Code 'SERVICE_INVENTORY_UNAVAILABLE' -Message 'Services assessment could not be completed because the Win32_Service inventory was unavailable.' -Evidence (ConvertTo-SafeSingleLine -Value $serviceInventory.Error)
 }
 
@@ -671,6 +672,9 @@ if (-not $IncludeScheduledTasks) {
 else {
     $taskInventory = Get-ScheduledTaskInventory
 
+    if ($taskInventory.Unavailable -or $taskInventory.Error -or $taskInventory.Skipped -gt 0 -or $taskInventory.Errors.Count -gt 0) {
+        Write-WdtSourceLimit
+    }
     if ($taskInventory.Unavailable) {
         Write-Host ('Unavailable (context only): {0}' -f $taskInventory.Error)
     }

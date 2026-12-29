@@ -641,6 +641,9 @@ foreach ($errorItem in @($eventInventory.Errors)) {
     $unavailableSources.Add(('Event log/{0}: {1}' -f $errorItem.LogName, (ConvertTo-SafeSingleLine -Value $errorItem.Error)))
 }
 
+if ($unavailableSources.Count -gt 0 -or $eventInventory.CappedLogs.Count -gt 0) {
+    Write-WdtSourceLimit
+}
 if ($allFailureLogsUnavailable -and $serviceInventoryUnavailable -and $updateSpecificRebootIndicatorsUnavailable) {
     Write-WdtFinding -Severity WARN -Code 'WINDOWS_UPDATE_ASSESSMENT_UNAVAILABLE' -Message 'Windows Update assessment could not be completed because all confirming source groups were unavailable.' -Evidence ('FailureLogs={0}/{1} unavailable; ServiceInventory=Unavailable; UpdateRebootIndicators={2}/{3} unavailable' -f $failureLogErrorCount, $failureLogCount, $unavailableUpdateSpecificRebootIndicators.Count, $updateSpecificRebootIndicatorNames.Count)
 }

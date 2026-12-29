@@ -88,7 +88,12 @@ try {
         foreach ($section in @('Graphics Adapters', 'Device Manager Problems (Context)', 'WHEA Hardware Error Events (Context)', 'Scheduled Task Results (Context)')) {
             Assert-True ($contents.Contains($section)) "Practical report section missing: $section"
         }
-        Assert-True ($contents -notmatch '@@WDT_FINDING@@[a-fA-F0-9]{32}:') 'Practical report leaked an internal finding marker.'
+        Assert-True ($contents -notmatch '@@WDT_(FINDING|COVERAGE)@@[a-fA-F0-9]{32}:') 'Practical report leaked an internal marker.'
+        if ($artifact.Extension -eq '.txt') {
+            $timing = [regex]::Match($contents, '(?m)^== Event Log Check ==\r?\n(?:[^\n]*\n){3}Duration: ([0-9., ]+) s')
+            Assert-True $timing.Success 'The Events module duration is missing.'
+            Write-Host ('Events duration on this runner: {0} s' -f $timing.Groups[1].Value)
+        }
     }
 }
 finally {

@@ -258,6 +258,10 @@ Assert-Equal 'Unicode' (Get-WdtTuiLogoModeDecision -IsOutputRedirected $false -O
 Assert-Equal 'Ascii' (Get-WdtTuiLogoModeDecision -IsOutputRedirected $true -OutputEncodingWebName 'utf-8' -Override '') 'Redirected output must select the ASCII logo.'
 Assert-Equal 'Ascii' (Get-WdtTuiLogoModeDecision -IsOutputRedirected $false -OutputEncodingWebName 'ibm866' -Override '') 'An OEM encoding must select the ASCII logo.'
 
+Assert-True $parameters.ShowModuleProgress 'Only interactive report requests should enable module progress.'
+$progress = Get-WdtTuiRunningLayout -Index 3 -SelectedCount 7 -Label 'Network' -Width 39
+Assert-True (((Get-PlainLayoutLines $progress) -join ' ') -match '3/7\s+Network') 'Current module and count missing in compact view.'
+
 $privateResult = [pscustomobject]@{
     ExitCode=0; Completeness='Partial'; WarningCount=1; ErrorCount=0; ElapsedTime=[timespan]::Zero
     TextReportPath='C:\Users\FixtureUser\report.txt'; MarkdownReportPath='C:\Users\FixtureUser\report.md'
@@ -268,6 +272,24 @@ $resultText = (Get-PlainLayoutLines $resultLayout) -join "`n"
 Assert-Equal 'Warning' $resultLayout.Mode 'A successful exit with partial output must not use the success layout.'
 Assert-True ($resultText.Contains('incomplete output')) 'The result screen must explain the partial capture.'
 Assert-True ($resultText.Contains('<USER-1>') -and -not $resultText.Contains('FixtureUser')) 'The result screen must use the same privacy-safe paths as the report.'
+$privateResult.Completeness = 'Complete'
+$privateResult.WarningCount = 0
+$privateResult | Add-Member -NotePropertyName SourceLimits -NotePropertyValue @('Events=Partial')
+$limited = Get-WdtTuiRunResultLayout $privateResult -Width 39
+$limitedText = (Get-PlainLayoutLines $limited) -join ' '
+Assert-Equal 'Warning' $limited.Mode 'A clean exit must not hide a missing source.'
+Assert-True ($limitedText.Contains('Events=Partial') -and $limitedText.Contains('O Folder')) 'Missing source note or folder key.'
+& {
+    $opened = New-Object System.Collections.Generic.List[string]
+    function Invoke-Item { [CmdletBinding()]param([string]$LiteralPath) $opened.Add($LiteralPath) }
+    $sample = [pscustomobject]@{TextReportPath=$PSCommandPath;DisplayTextReportPath='<MASKED>'}
+    Assert-True (Open-WdtTuiReportFolder $sample) 'A saved report should open its parent folder.'
+    Assert-Equal $PSScriptRoot $opened[0] 'Folder action used a display path or the file itself.'
+    $sample.TextReportPath = Join-Path $PSCommandPath 'invalid.txt'
+    Assert-True (-not (Open-WdtTuiReportFolder $sample)) 'File targets must be rejected.'
+    Assert-Equal 1 $opened.Count 'Folder action invoked an invalid target.'
+}
+
 $rejected = $false
 try { Resolve-WdtFilesystemPath -Path 'Env:WdtFixture' | Out-Null } catch { $rejected = $true }
 Assert-True $rejected 'A non-filesystem provider must not be treated as a relative directory.'

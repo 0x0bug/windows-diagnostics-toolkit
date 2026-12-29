@@ -259,6 +259,42 @@ Write-Output ('queries='+$global:queryCount)
     Assert-True ($signalSource.Truncated -and -not $signalSource.QueryComplete -and $signalSource.Limit -eq 256 -and $signalSource.Availability -eq 'Partial') 'Signal coverage must include raw source truncation before provider matching.'
     Assert-True (($events.OutputLines -join '') -match 'Time window \[UTC\).*2026-11-02T12:00:00.*2026-11-02T13:00:00') 'Opt-in event report did not show the effective data window.'
 
+    $application = $events.Data.Sources | Where-Object Id -eq 'event-log-2'
+    Assert-True ($application.QueryComplete -and -not $application.Truncated) 'An exact context limit was treated as truncated.'
+
+    # Test the same query boundary with and without a snapshot. Empty results
+    # and access failures must remain distinguishable in the ordinary report.
+    $boundaryFixture = Join-Path $tempRoot 'event-boundary.ps1'
+    $boundaryText = @'
+param([int]$Count)
+function Get-WinEvent {
+    param($FilterHashtable,$MaxEvents,$ErrorAction)
+    if ($FilterHashtable.LogName -ne 'Application') { return }
+    if ($Count -lt 0) { throw 'Application unavailable' }
+    for ($i=0; $i -lt [math]::Min($Count,$MaxEvents); $i++) {
+        [pscustomobject]@{LogName='Application';ProviderName='Fixture';Id=99;Level=2;RecordId=($i+1);TimeCreated=(Get-Date).AddMinutes(-1);Message='test';LevelDisplayName='Error'}
+    }
+}
+& '__MODULE__'
+'@
+    [IO.File]::WriteAllText($boundaryFixture,$boundaryText.Replace('__MODULE__',$eventModule),[Text.Encoding]::UTF8)
+    foreach ($count in @(49,50,51,-1)) {
+        $boundary = Invoke-DiagnosticScript fixture $boundaryFixture $shell $repositoryRoot 30 -ScriptArguments @('-Count',"$count") -CollectData -ModuleId Events
+        Assert-Equal Success $boundary.Status 'A source limitation must not change the process exit status.'
+        $source = $boundary.Data.Sources | Where-Object Id -eq 'event-log-2'
+        Assert-Equal ($count -gt 50) $source.Truncated 'Context query cap is off by one.'
+        $expected = if ($count -lt 0) { 'Unavailable' } elseif ($count -gt 50) { 'Partial' } else { 'Available' }
+        Assert-Equal $expected $source.Availability 'The JSON source status disagrees with the fixture.'
+        $status = if ($expected -eq 'Available') { 'Available' } else { 'Partial' }
+        Assert-Equal $status $boundary.DataStatus 'Overall structured coverage is incorrect.'
+        Assert-True ($boundary.OutputLines -contains "Data availability: $status") 'TXT and JSON coverage differ.'
+        Assert-True (($boundary.OutputLines -join '') -notmatch '@@WDT_COVERAGE@@') 'Coverage frame leaked.'
+    }
+    $ordinary = Invoke-DiagnosticScript fixture $boundaryFixture $shell $repositoryRoot 30 -ScriptArguments @('-Count','-1')
+    Assert-Equal Partial $ordinary.SourceLimitation 'A missing log was hidden in ordinary report mode.'
+    Assert-Equal Complete $ordinary.Completeness 'Source coverage must stay distinct from successful execution.'
+    Assert-Equal 'fixture=Partial' (Get-WdtFindingsSummary @($ordinary)).SourceLimits[0] 'Missing summary limitation.'
+
     # Reuse the actual Events collector fixture through the real runner and
     # report/snapshot projections. Both narratives must be represented before
     # checking final bytes, so source loss cannot make privacy pass.

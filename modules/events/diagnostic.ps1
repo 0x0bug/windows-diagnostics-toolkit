@@ -257,9 +257,12 @@ function Read-EventLog {
         }
         if ($null -ne $EndTime) { $filter.EndTime = [datetime]$EndTime }
 
+        # Request one extra record so an exact fit is not mistaken for truncation.
+        $rows = @(Get-WinEvent -FilterHashtable $filter -MaxEvents ($EventLimit + 1) -ErrorAction Stop)
         return [pscustomobject]@{
             LogName = $LogName
-            Events  = @(Get-WinEvent -FilterHashtable $filter -MaxEvents $EventLimit -ErrorAction Stop)
+            Events  = @($rows | Select-Object -First $EventLimit)
+            Capped  = $rows.Count -gt $EventLimit
             Error   = $null
         }
     }
@@ -268,6 +271,7 @@ function Read-EventLog {
             return [pscustomobject]@{
                 LogName = $LogName
                 Events  = @()
+                Capped  = $false
                 Error   = $null
             }
         }
@@ -275,6 +279,7 @@ function Read-EventLog {
         return [pscustomobject]@{
             LogName = $LogName
             Events  = @()
+            Capped  = $false
             Error   = $_.Exception.Message
         }
     }
@@ -474,7 +479,7 @@ if ($dataRequest.Enabled) {
     $sourceByLog=@{}; $sourceIndex=0; $recordIndex=0
     foreach ($logResult in @($logResults)) {
         $sourceIndex++; $sourceId='event-log-' + $sourceIndex; $sourceByLog[$logResult.LogName]=$sourceId
-        $availability=Get-WdtDataAvailability $logResult.Error @($logResult.Events).Count $MaxEvents
+        $availability = if ($logResult.Capped) { 'Partial' } else { Get-WdtDataAvailability $logResult.Error }
         $dataSources.Add((New-WdtDataSource -Id $sourceId -Kind History -Scope ($logResult.LogName + '/Levels=' + ($levels -join ',')) -Availability $availability -QueryComplete ($availability -eq 'Available') -Truncated ($availability -eq 'Partial') -Limit $MaxEvents -StartUtc ([datetimeoffset]$startTime) -EndUtc ([datetimeoffset]$dataEndTime) -Error $logResult.Error))
     }
     $signalAvailability = $signalResult.Availability
@@ -519,7 +524,8 @@ $sourceGroups = @(
 )
 
 $unavailableLogs = @($logResults | Where-Object { $null -ne $_.Error })
-$dataAvailability = if ($unavailableLogs.Count -eq 0 -and $signalResult.Availability -eq 'Available') {
+$cappedLogs = @($logResults | Where-Object { $_.Capped })
+$dataAvailability = if ($unavailableLogs.Count -eq 0 -and $cappedLogs.Count -eq 0 -and $signalResult.Availability -eq 'Available') {
     'Available'
 }
 elseif ($unavailableLogs.Count -eq $logs.Count -and $signalResult.Availability -eq 'Unavailable') {
@@ -529,7 +535,15 @@ else {
     'Partial'
 }
 
-if ($unavailableLogs.Count -eq $logs.Count -and $signalResult.Availability -eq 'Unavailable') {
+if ($dataAvailability -ne 'Available') {
+    Write-WdtSourceLimit -Status $dataAvailability
+}
+elseif ($wheaResult.Severe.Error -or $wheaResult.Warnings.Error -or $wheaResult.Severe.Capped -or $wheaResult.Warnings.Capped) {
+    # WHEA is additional text context and does not change schema-1 history.
+    Write-WdtSourceLimit
+}
+
+if ($dataAvailability -eq 'Unavailable') {
     Write-WdtFinding -Severity WARN -Code 'EVENT_LOG_ASSESSMENT_UNAVAILABLE' -Message 'Event Log assessment could not be completed because all primary event sources were unavailable.' -Evidence 'Unavailable=System, Application, High-signal query'
 }
 
@@ -565,6 +579,10 @@ foreach ($result in $logResults) {
     else {
         Write-Host ('{0,-15}: unavailable - {1}' -f $result.LogName, (ConvertTo-OneLineMessage -Message $result.Error))
     }
+}
+
+foreach ($log in $cappedLogs) {
+    Write-Host ('Partial history: {0} capped at {1} context events. Older records may be omitted.' -f $log.LogName, $MaxEvents)
 }
 
 Write-Host ('High-signal query: {0} event(s)' -f $signalResult.Events.Count)
