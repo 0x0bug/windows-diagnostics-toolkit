@@ -423,6 +423,8 @@ function Get-ScheduledTaskResultContext {
 }
 
 function Get-ScheduledTaskInventory {
+    param([int]$BudgetMilliseconds = 10000)
+
     $taskCommand = Get-Command -Name Get-ScheduledTask -ErrorAction SilentlyContinue
     $taskInfoCommand = Get-Command -Name Get-ScheduledTaskInfo -ErrorAction SilentlyContinue
 
@@ -437,6 +439,7 @@ function Get-ScheduledTaskInventory {
     $tasks = New-Object System.Collections.Generic.List[object]
     $errors = New-Object System.Collections.Generic.List[object]
 
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         $scheduledTasks = @(Get-ScheduledTask -ErrorAction Stop)
     }
@@ -448,10 +451,52 @@ function Get-ScheduledTaskInventory {
         }
     }
 
-    foreach ($task in $scheduledTasks) {
-        try {
-            $taskInfo = Get-ScheduledTaskInfo -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction Stop
-            $resultContext = Get-ScheduledTaskResultContext -Result $taskInfo.LastTaskResult
+    # Pipeline input amortizes cmdlet setup. Providers can reorder results,
+    # return partial batches or expose only the name/path parameter set.
+    $canBatch = $null -ne $taskInfoCommand.Parameters -and $taskInfoCommand.Parameters.ContainsKey('InputObject')
+    $batchSize = 32
+    for ($offset = 0; $offset -lt $scheduledTasks.Count; $offset += $batchSize) {
+        if ($timer.ElapsedMilliseconds -ge $BudgetMilliseconds) { break }
+        $last = [Math]::Min($offset + $batchSize, $scheduledTasks.Count) - 1
+        $batch = @($scheduledTasks[$offset..$last])
+        $byPath = @{}
+        if ($canBatch) {
+            try {
+                $batch | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue | ForEach-Object {
+                    if ($_.TaskPath -and $_.TaskName) {
+                        $key = [string]$_.TaskPath + [char]0 + $_.TaskName
+                        # Ambiguous matches require an individual lookup.
+                        if ($byPath.ContainsKey($key)) { $byPath[$key] = $null }
+                        else { $byPath[$key] = $_ }
+                    }
+                }
+            }
+            catch {
+                # Keep any results already received before the provider failed.
+                $canBatch = $false
+            }
+            if ($byPath.Count -eq 0) { $canBatch = $false }
+        }
+
+        foreach ($task in $batch) {
+            $key = [string]$task.TaskPath + [char]0 + $task.TaskName
+            $taskInfo = $byPath[$key]
+            if ($null -eq $taskInfo) {
+                if ($timer.ElapsedMilliseconds -ge $BudgetMilliseconds) { continue }
+                try {
+                    $rows = @(Get-ScheduledTaskInfo -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction Stop)
+                    if ($rows.Count -ne 1) { throw 'Expected a single task result.' }
+                    $taskInfo = $rows[0]
+                }
+                catch {
+                    $errors.Add([pscustomobject]@{
+                        TaskName = $task.TaskName
+                        TaskPath = $task.TaskPath
+                        Error    = $_.Exception.Message
+                    })
+                    continue
+                }
+            }
             $tasks.Add([pscustomobject]@{
                 TaskName       = $task.TaskName
                 TaskPath       = $task.TaskPath
@@ -459,20 +504,15 @@ function Get-ScheduledTaskInventory {
                 LastRunTime    = $taskInfo.LastRunTime
                 LastTaskResult = $taskInfo.LastTaskResult
                 NextRunTime    = $taskInfo.NextRunTime
-                ResultContext  = $resultContext
-            })
-        }
-        catch {
-            $errors.Add([pscustomobject]@{
-                TaskName = $task.TaskName
-                TaskPath = $task.TaskPath
-                Error    = $_.Exception.Message
+                ResultContext  = Get-ScheduledTaskResultContext -Result $taskInfo.LastTaskResult
             })
         }
     }
 
     return [pscustomobject]@{
         Tasks       = @($tasks.ToArray())
+        Skipped     = $scheduledTasks.Count - $tasks.Count - $errors.Count
+        BudgetMs    = $BudgetMilliseconds
         Errors      = @($errors.ToArray())
         Error       = $null
         Unavailable = $false
@@ -645,6 +685,9 @@ else {
         $zeroCount = @($tasks | Where-Object { $_.ResultContext.Category -eq 'Zero' }).Count
         $neverRunCount = @($tasks | Where-Object { $_.ResultContext.Category -eq 'NeverRun' }).Count
         $contextCount = @($tasks | Where-Object { $_.ResultContext.Category -eq 'Context' }).Count
+        if ($taskInventory.Skipped -gt 0) {
+            Write-Host ('Partial inventory: {0} task(s) skipped after the {1} ms collection budget. Counts cover collected results only.' -f $taskInventory.Skipped, $taskInventory.BudgetMs)
+        }
         Write-Host ('Task results collected       : {0}' -f $tasks.Count)
         Write-Host ('Zero last result             : {0}' -f $zeroCount)
         Write-Host ('Not yet run (0x00041303)     : {0}' -f $neverRunCount)

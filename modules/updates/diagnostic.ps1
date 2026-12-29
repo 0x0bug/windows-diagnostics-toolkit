@@ -440,6 +440,7 @@ function Group-WindowsUpdateFailures {
                 Kind                  = $representative.Kind
                 Timestamp             = $representative.Timestamp
                 EventSource           = $representative.EventSource
+                LogName               = $representative.LogName
                 EventId               = $representative.EventId
                 UpdateIdentifier      = $representative.UpdateIdentifier
                 Title                 = $representative.Title
@@ -457,7 +458,8 @@ function Read-WindowsUpdateEvents {
     param(
         [Parameter(Mandatory = $true)][datetime]$StartTime,
         [switch]$IncludeMessage,
-        [Nullable[datetime]]$EndTime = $null
+        [Nullable[datetime]]$EndTime = $null,
+        [int]$LimitPerLog = 500
     )
 
     $providerName = 'Microsoft-Windows-WindowsUpdateClient'
@@ -478,6 +480,9 @@ function Read-WindowsUpdateEvents {
     $failures = New-Object System.Collections.Generic.List[object]
     $errors = New-Object System.Collections.Generic.List[object]
 
+    # A display limit on groups cannot bound raw event collection. Sample
+    # installation and download failures independently, with one lookahead.
+    $cappedLogs = New-Object System.Collections.Generic.List[string]
     foreach ($query in $queries) {
         try {
             $filter = @{
@@ -488,8 +493,9 @@ function Read-WindowsUpdateEvents {
             }
             if ($null -ne $EndTime) { $filter.EndTime = [datetime]$EndTime }
 
-            $candidateEvents = @(Get-WinEvent -FilterHashtable $filter -ErrorAction Stop)
-            foreach ($event in $candidateEvents) {
+            $candidateEvents = @(Get-WinEvent -FilterHashtable $filter -MaxEvents ($LimitPerLog + 1) -ErrorAction Stop)
+            if ($candidateEvents.Count -gt $LimitPerLog) { $cappedLogs.Add($query.LogName) }
+            foreach ($event in @($candidateEvents | Select-Object -First $LimitPerLog)) {
                 $failure = ConvertTo-WindowsUpdateFailure -Event $event -IncludeMessage:$IncludeMessage
                 if ($null -ne $failure) {
                     $failures.Add($failure)
@@ -517,6 +523,8 @@ function Read-WindowsUpdateEvents {
         Logs          = @($queries | ForEach-Object { $_.LogName })
         Failures      = $sortedFailures
         TotalFailures = $failures.Count
+        LimitPerLog   = $LimitPerLog
+        CappedLogs    = $cappedLogs.ToArray()
         Errors        = @($errors.ToArray())
     }
 }
@@ -583,8 +591,9 @@ if ($dataRequest.Enabled) {
         $logIndex++; $sourceId='update-log-'+$logIndex; $sourceByLog[$log]=$sourceId
         $errors=@($eventInventory.Errors | Where-Object { $_.LogName -eq $log })
         $reason=if ($errors.Count -gt 0) { [string]$errors[0].Error } else { $null }
-        $availability=Get-WdtDataAvailability $reason
-        $dataSources.Add((New-WdtDataSource -Id $sourceId -Kind History -Scope ($log + '/WindowsUpdateClientFailures') -Availability $availability -QueryComplete ($availability -eq 'Available') -StartUtc ([datetimeoffset]$cutoff) -EndUtc ([datetimeoffset]$dataEndTime) -Error $reason))
+        $truncated = $log -in $eventInventory.CappedLogs
+        $availability = if ($truncated) { 'Partial' } else { Get-WdtDataAvailability $reason }
+        $dataSources.Add((New-WdtDataSource -Id $sourceId -Kind History -Scope ($log + '/WindowsUpdateClientFailures') -Limit $eventInventory.LimitPerLog -Truncated $truncated -Availability $availability -QueryComplete ($availability -eq 'Available') -StartUtc ([datetimeoffset]$cutoff) -EndUtc ([datetimeoffset]$dataEndTime) -Error $reason))
     }
     foreach ($failure in @($eventInventory.Failures)) {
         $time=Get-WdtDataTimestamp $failure.Timestamp
@@ -670,6 +679,9 @@ foreach ($failureKind in @('Installation', 'Download')) {
     $evidenceParts.Add(('ErrorCode={0}' -f $latestGroup.ErrorCode))
     $evidenceParts.Add(('Groups={0}' -f $kindGroups.Count))
     $evidenceParts.Add(('Count={0}' -f $eventCount))
+    if ($latestGroup.LogName -in $eventInventory.CappedLogs) {
+        $evidenceParts.Add(('Coverage=latest {0} matching records' -f $eventInventory.LimitPerLog))
+    }
     $evidenceParts.Add(('First={0:o}' -f $earliestGroup.FirstOccurrence))
     $evidenceParts.Add(('Last={0:o}' -f $latestGroup.LastOccurrence))
     if ($IncludeEventLog -and -not [string]::IsNullOrWhiteSpace([string]$latestGroup.RepresentativeMessage)) {
@@ -687,6 +699,9 @@ if ($dataRequest.Enabled -and $null -ne $dataRequest.StartUtc) {
 }
 else { Write-Host ('Time window         : Last {0} day(s)' -f $SinceDays) }
 Write-Host ('Pending reboot     : {0}' -f $pendingReboot.Status)
+foreach ($log in $eventInventory.CappedLogs) {
+    Write-Host ('Partial history: {0} capped at {1} matching events. Older failures may be omitted.' -f $log, $eventInventory.LimitPerLog)
+}
 Write-Host ('Confirmed failures : {0} group(s), {1} event(s)' -f $failureGroups.Count, $eventInventory.TotalFailures)
 if ($null -eq $recentUpdates.Error) {
     Write-Host ('Recent updates     : {0}' -f $recentUpdates.Updates.Count)
@@ -813,7 +828,7 @@ foreach ($errorItem in @($eventInventory.Errors)) {
 }
 
 if ($failureGroupsToShow.Count -eq 0) {
-    Write-Host 'No confirmed Windows Update installation or download failures were found in the selected time window.'
+    Write-Host 'No confirmed Windows Update installation or download failures were found in the collected data.'
 }
 else {
     foreach ($failureGroup in $failureGroupsToShow) {

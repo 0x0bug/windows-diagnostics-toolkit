@@ -205,6 +205,11 @@ foreach ($mutation in @(
 Assert-Denied 'function Invoke-W32tmQuery { $process.Kill() }' '*safe allowlist*' 'modules\time\diagnostic.ps1'
 Assert-Denied 'function Other { [System.Diagnostics.Stopwatch]::StartNew() }' '*safe allowlist*' 'modules\time\diagnostic.ps1'
 
+Assert-Allowed 'function Invoke-WdtReport { [System.Diagnostics.Stopwatch]::StartNew() }' 'Invoke-WindowsDiagnostics.ps1'
+Assert-Allowed 'function Get-ScheduledTaskInventory { [System.Diagnostics.Stopwatch]::StartNew() }' 'modules\services\diagnostic.ps1'
+Assert-Denied 'function Other { [System.Diagnostics.Stopwatch]::StartNew() }' '*safe allowlist*' 'modules\services\diagnostic.ps1'
+Assert-Denied 'function Invoke-WdtReport { [System.Diagnostics.Stopwatch]::StartNew() }' '*safe allowlist*' 'scripts\fixture.ps1'
+
 $allowedCallbacks = @'
 function Protect-WdtRegexMatches {
     [bool](& $Validator $value $valueMatch $Text)

@@ -384,6 +384,7 @@ function Invoke-WdtReport {
         [bool]$SaveSnapshot = $false
     )
 
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
     $startedAt = Get-Date
     $selectedChecks = @($ModuleDefinitions)
     if ($selectedChecks.Count -eq 0) {
@@ -406,12 +407,14 @@ function Invoke-WdtReport {
     $powerShellPath = Get-CurrentPowerShellPath
     $createdAt = Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'
     $results = New-Object System.Collections.Generic.List[object]
+    $collectionStartMs = $timer.ElapsedMilliseconds
     foreach ($check in $selectedChecks) {
         $scriptArguments = @(Get-WdtModuleInvocationArguments -Definition $check -CoreOptions $CoreOptions)
         $dataParameters=@{}
         if ($SaveSnapshot) { $dataParameters=@{CollectData=$true;ModuleId=$check.Id;DataStartUtc=$windowStart;DataEndUtc=$windowEnd} }
         $results.Add((Invoke-DiagnosticScript -Title $check.Title -ScriptPath $check.EntryPoint -PowerShellPath $powerShellPath -RepositoryRoot $repositoryRoot -TimeoutSeconds $ModuleTimeoutSeconds -ScriptArguments $scriptArguments @dataParameters))
     }
+    $collectionMs = $timer.ElapsedMilliseconds - $collectionStartMs
     $collectionFinishedUtc=ConvertTo-WdtDataUtcText ([datetime]::UtcNow)
 
     $privacyModeLabel = if ($PrivacyMode) { 'enabled' } else { 'disabled' }
@@ -421,6 +424,7 @@ function Invoke-WdtReport {
     $displayComputerName = [string]$env:COMPUTERNAME
     $displayTextReportPath = $textReportPath
     $displayMarkdownReportPath = $markdownReportPath
+    $protectionStartMs = $timer.ElapsedMilliseconds
     $redactionContext = $null
 
     if ($PrivacyMode) {
@@ -433,16 +437,21 @@ function Invoke-WdtReport {
     }
 
     Protect-WdtDiagnosticResults -Results @($results.ToArray()) -Context $redactionContext
+    $protectionMs = $timer.ElapsedMilliseconds - $protectionStartMs
+    $timings = 'Stage timings (ms) - collection={0}, protection={1}' -f $collectionMs, $protectionMs
     $findingsSummary = Get-WdtFindingsSummary -Results @($results.ToArray())
     $snapshotPath=$null
     $snapshotActionFailed=$false
     if ($SaveSnapshot) {
+        $snapshotStartMs = $timer.ElapsedMilliseconds
         $snapshot=New-WdtSnapshot -ToolkitVersion $toolkitVersion -ModuleIds @($selectedChecks | ForEach-Object { [string]$_.Id }) -Results @($results.ToArray()) -CollectionStartedUtc $startedAt -CollectionFinishedUtc $collectionFinishedUtc -WindowStartUtc $windowStart -WindowEndUtc $windowEnd -PrivacyMode $PrivacyMode
         $snapshotPath=Write-WdtSnapshot -Snapshot $snapshot -OutputDirectory $resolvedOutputDirectory -Context $redactionContext
+        $timings += ', snapshot={0}' -f ($timer.ElapsedMilliseconds - $snapshotStartMs)
         $snapshotActionFailed=@($results | Where-Object { $null -eq $_.Data -or $_.DataStatus -eq 'NotCollected' -or $_.DataErrors.Count -gt 0 }).Count -gt 0
         if (-not $SuppressConsoleOutput) { Write-Host ('JSON snapshot written: {0}' -f (Protect-WdtDataString $snapshotPath $redactionContext)) }
     }
 
+    $renderStartMs = $timer.ElapsedMilliseconds
     $textLines = New-Object System.Collections.Generic.List[string]
     $textLines.Add('Windows Diagnostics Toolkit - Support Report')
     $textLines.Add(('Toolkit version : {0}' -f $toolkitVersion))
@@ -465,6 +474,8 @@ function Invoke-WdtReport {
         Add-TextSection -Lines $textLines -Result $result
     }
 
+    $textLines.Add('')
+    $textLines.Add(('{0}, TXT formatting={1}' -f $timings, ($timer.ElapsedMilliseconds - $renderStartMs)))
     [System.IO.File]::WriteAllLines($textReportPath, $textLines, [System.Text.Encoding]::UTF8)
     if (-not $SuppressConsoleOutput) {
         Write-Host ("TXT report written: {0}" -f $displayTextReportPath)
@@ -472,6 +483,7 @@ function Invoke-WdtReport {
 
     $writtenMarkdownPath = $null
     if ($ExportMarkdown) {
+        $renderStartMs = $timer.ElapsedMilliseconds
         $markdownLines = New-Object System.Collections.Generic.List[string]
         $markdownLines.Add('# Windows Diagnostics Toolkit - Support Report')
         $markdownLines.Add('')
@@ -495,6 +507,8 @@ function Invoke-WdtReport {
             Add-MarkdownSection -Lines $markdownLines -Result $result
         }
 
+        $markdownLines.Add('')
+        $markdownLines.Add(('{0}, Markdown formatting={1}' -f $timings, ($timer.ElapsedMilliseconds - $renderStartMs)))
         [System.IO.File]::WriteAllLines($markdownReportPath, $markdownLines, [System.Text.Encoding]::UTF8)
         if (-not $SuppressConsoleOutput) {
             Write-Host ("Markdown report written: {0}" -f $displayMarkdownReportPath)
@@ -519,7 +533,7 @@ function Invoke-WdtReport {
         WarningCount              = $findingsSummary.WarningCount
         ErrorCount                = $findingsSummary.ErrorCount
         SelectedCount             = $selectedChecks.Count
-        ElapsedTime               = ((Get-Date) - $startedAt)
+        ElapsedTime               = $timer.Elapsed
     }
 }
 

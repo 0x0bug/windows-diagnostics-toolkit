@@ -181,7 +181,13 @@ function Get-HotFix {
     [pscustomobject]@{HotFixID='KB123456'; InstalledOn=[datetime]'2025-01-01'; InstalledBy='PRIVATE-OWNER'; Description='fixture'}
     [pscustomobject]@{HotFixID='KB654321'; InstalledOn='unknown'; InstalledBy='PRIVATE-OWNER'; Description='fixture'}
 }
-function Get-WinEvent { param($FilterHashtable,$ErrorAction) @() }
+function Get-WinEvent {
+    param($FilterHashtable,$MaxEvents,$ErrorAction)
+    if ($FilterHashtable.LogName -eq 'System' -and $MaxEvents -eq 501) {
+        # Only the lookahead count matters. Unrelated records cannot generate facts.
+        1..501 | ForEach-Object { [pscustomobject]@{ ProviderName='Fixture-Other'; Id=20 } }
+    }
+}
 function Get-CimInstance {
     param($ClassName,$ErrorAction)
     if ($ClassName -eq 'Win32_OperatingSystem') { [pscustomobject]@{Caption='Windows'; Version='10.0'; BuildNumber='26000'} }
@@ -196,6 +202,10 @@ Write-Output ('hotfixqueries='+$global:hotFixQueries)
     $updates=Invoke-DiagnosticScript fixture $updateFixture $shell $repositoryRoot 30 -CollectData -ModuleId Updates -DataStartUtc '2026-11-02T12:00:00Z' -DataEndUtc '2026-11-02T13:00:00Z'
     Assert-Equal Partial $updates.DataStatus ('Update adapter failed: '+($updates.DataErrors -join ';')+($updates.ErrorLines -join ';'))
     Assert-True ($null -ne $updates.Data) 'Partial reboot assessment must preserve other data.'
+    $updateSources = @($updates.Data.Sources | Where-Object Kind -eq History)
+    Assert-True ($updateSources[0].Truncated -and -not $updateSources[0].QueryComplete -and $updateSources[0].Limit -eq 500 -and $updateSources[0].Availability -eq 'Partial') 'The capped update query must disclose incomplete coverage.'
+    Assert-True ($updateSources[1].QueryComplete -and -not $updateSources[1].Truncated) 'The other update channel must remain complete.'
+    Assert-True (($updates.OutputLines -join '') -match 'Partial history: System capped at 500') 'Update reports must identify the truncated channel.'
     $hotFixes=@($updates.Data.Facts | Where-Object Type -eq HotFix)
     Assert-Equal 2 $hotFixes.Count 'Full HotFixID inventory must include old and unparseable-date items.'
     Assert-Equal '2025-01-01' $hotFixes[0].Values.InstalledDate 'Date-only installation data was lost.'
@@ -218,7 +228,11 @@ function Get-WinEvent {
     param($FilterHashtable,$MaxEvents,$ErrorAction)
     $global:queryCount++
     if ($FilterHashtable.ProviderName -eq 'Microsoft-Windows-WHEA-Logger') { return @() }
-    if ($null -ne $FilterHashtable.Id) {
+    if ($FilterHashtable.Id -eq 55) {
+        if ($MaxEvents -eq 129) { 1..129 | ForEach-Object { [pscustomobject]@{LogName='System'; ProviderName='Fixture-Other'; Id=55; Level=2} } }
+        return
+    }
+    if ($FilterHashtable.Id -eq 41) {
         return [pscustomobject]@{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41; Level=1; RecordId=999; TimeCreated=[datetime]'2026-11-02T12:30:00Z'; Message='signal'; LevelDisplayName='Critical'}
     }
     if ($FilterHashtable.LogName -ne 'Application') { return @() }
@@ -240,7 +254,9 @@ Write-Output ('queries='+$global:queryCount)
     Assert-Equal 2 $events.Data.Evidence.Count 'Data window must include start and exclude end, even when a source ignores bounds.'
     Assert-Equal '200' $events.Data.Evidence[0].RecordId 'Event source reference was lost.'
     Assert-Equal high-signals $events.Data.Evidence[1].SourceId 'A signal supplied only by the signal query must retain its actual source.'
-    Assert-True (($events.OutputLines -join '') -match 'queries=5') 'Event export must reuse three data queries plus two independently bounded display-only WHEA queries.'
+    Assert-True (($events.OutputLines -join '') -match 'queries=6') 'Export must reuse the two context, two signal and two WHEA queries.'
+    $signalSource = $events.Data.Sources | Where-Object Id -eq 'high-signals'
+    Assert-True ($signalSource.Truncated -and -not $signalSource.QueryComplete -and $signalSource.Limit -eq 256 -and $signalSource.Availability -eq 'Partial') 'Signal coverage must include raw source truncation before provider matching.'
     Assert-True (($events.OutputLines -join '') -match 'Time window \[UTC\).*2026-11-02T12:00:00.*2026-11-02T13:00:00') 'Opt-in event report did not show the effective data window.'
 
     # Reuse the actual Events collector fixture through the real runner and

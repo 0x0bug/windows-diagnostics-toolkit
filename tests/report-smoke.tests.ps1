@@ -83,6 +83,8 @@ try {
     Assert-Equal 0 @(Get-ChildItem -LiteralPath $practicalOutput -Filter '*.json' -File).Count 'Ordinary practical diagnostics must not create JSON.'
     foreach ($artifact in @($practicalTxt + $practicalMd)) {
         $contents = Get-Content -LiteralPath $artifact.FullName -Raw
+        $formatName = if ($artifact.Extension -eq '.txt') { 'TXT' } else { 'Markdown' }
+        Assert-True ($contents -match ('Stage timings \(ms\) - collection=\d+, protection=\d+, ' + $formatName + ' formatting=\d+')) 'Missing stage timings or unexpected snapshot stage.'
         foreach ($section in @('Graphics Adapters', 'Device Manager Problems (Context)', 'WHEA Hardware Error Events (Context)', 'Scheduled Task Results (Context)')) {
             Assert-True ($contents.Contains($section)) "Practical report section missing: $section"
         }
@@ -152,6 +154,8 @@ try {
     & $entrypoint -Module system -SaveSnapshot -PrivacyMode -ExportMarkdown -OutputDirectory $snapshotOutput
     $saved=@(Get-ChildItem -LiteralPath $snapshotOutput -Filter 'WindowsDiagnosticsSnapshot-*.json' -File)
     Assert-Equal 1 $saved.Count 'Case-insensitive System selection did not save one snapshot.'
+    $snapshotText = Get-Content -LiteralPath @(Get-ChildItem -LiteralPath $snapshotOutput -Filter 'WindowsDiagnosticsReport-*.txt')[0].FullName -Raw
+    Assert-True ($snapshotText -match 'protection=\d+, snapshot=\d+, TXT formatting=\d+') 'Snapshot timing is missing.'
     $snapshot=Read-WdtSnapshot $saved[0].FullName
     Assert-True ($null -eq $snapshot.Modules[0].Data.WindowStartUtc) 'Current OS data was assigned a historical window.'
     Assert-Equal 7 (([datetimeoffset]$snapshot.WindowEndUtc)-([datetimeoffset]$snapshot.WindowStartUtc)).TotalDays 'Snapshot default history window changed.'

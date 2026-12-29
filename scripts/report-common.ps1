@@ -20,7 +20,7 @@ function Get-WdtFindingPrefix {
 function Protect-WdtSensitiveUrlText {
     param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text)
 
-    if ([string]::IsNullOrEmpty($Text)) {
+    if ([string]::IsNullOrEmpty($Text) -or $Text -notmatch '[@?&#]') {
         return $Text
     }
 
@@ -98,6 +98,29 @@ function New-WdtRedactionContext {
         [AllowEmptyString()][string]$UserProfile = $env:USERPROFILE
     )
 
+    # Build these expressions once per report. Keep identity-specific expressions
+    # and token maps private to the same context.
+    $guidValuePattern = '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}'
+    $patterns = @{
+        Email              = [regex]'(?i)(?<![A-Z0-9.!#$%&''*+/=?^_`{|}~-])[A-Z0-9.!#$%&''*+/=?^_`{|}~-]+@(?:[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?\.)+[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?![A-Z0-9_-])'
+        DnsField           = [regex]'(?im)(?:^|;)[ \t]*DNS[ \t]*(?:suffix|search[ \t]*list)[ \t]*[:=][ \t]*(?<WdtValue>[^\r\n]*?)[ \t]*\r?$'
+        ProxyField         = [regex]'(?im)(?:^|;)[ \t]*(?:Proxy[ \t]*server|Auto[ \t]*config[ \t]*URL)[ \t]*[:=][ \t]*(?<WdtValue>[^\r\n]*?)[ \t]*\r?$'
+        WinHttpDetail      = [regex]'(?im)\bWinHTTP proxy details:[ \t]*(?<WdtValue>[^\r\n]*?)[ \t]*\r?$'
+        UserProfile     = [regex]'(?i)(?:[A-Z]:)?[\\/](?:Users|Documents and Settings)[\\/](?<WdtValue>[^\\/\r\n:]+)(?=$|[\\/])'
+        UserField          = [regex]'(?im)(?:^|;)\s*(?:InstalledBy|UserName|RunAs|Owner|Account|User)\s*[:=]\s*(?<WdtValue>[^;\r\n]*?)\s*(?=;|$)'
+        HostField          = [regex]'(?im)(?:^|;)\s*(?:PSComputerName|ComputerName|Computer Name|HostName|Host Name|MachineName|Machine Name|System Name|CSName|Computer|Host)\s*[:=]\s*(?<WdtValue>[^;\r\n]*?)\s*(?=;|$)'
+        UncHost            = [regex]'(?i)\\\\(?<WdtValue>[^\\/\s]+)(?=\\)'
+        MacField           = [regex]'(?im)(?:^|;)\s*(?:MAC|MACAddress|MAC Address|PhysicalAddress|Physical Address)\s*[:=]\s*(?<WdtValue>[^;\r\n]*?)\s*(?=;|$)'
+        Mac                = [regex]'(?i)(?<![0-9A-F:-])(?:[0-9A-F]{2}(?:-[0-9A-F]{2}){5}|[0-9A-F]{2}(?::[0-9A-F]{2}){5}|[0-9A-F]{4}(?:\.[0-9A-F]{4}){2})(?![0-9A-F:-])'
+        DeviceId           = [regex]'(?i)(?<![A-Z0-9_])(?<WdtValue>(?:PCI|USB|HID|SCSI|IDE|SWD|ACPI|BTH|BTHENUM|DISPLAY|STORAGE|WPDBUSENUM|ROOT|HTREE|VMBUS|UMB|UEFI)\\[^\s,;]*[A-Z0-9_&*#{}\\%+-])(?![A-Z0-9_&*#{}\\%+-])'
+        LabelledDeviceId   = [regex]'(?im)^\s*(?:DeviceId|Device ID|PNPDeviceID|InstanceId|Instance ID|HardwareId|Hardware ID)\s*:\s*(?<WdtValue>[^\r\n]*?)\s*$'
+        Sid                = [regex]'(?i)S-\d-\d+(?:-\d+)+(?![0-9-])'
+        Guid               = [regex]('(?i)(?<![0-9A-F])(?:\{' + $guidValuePattern + '\}|\(' + $guidValuePattern + '\)|' + $guidValuePattern + ')(?![0-9A-F])')
+        VolumeLabel        = [regex]'(?im)^\s*(?:VolumeLabel|Volume Label|Label)\s*:\s*(?<WdtValue>[^\r\n]*?)\s*$'
+        Ipv6Candidate      = [regex]'(?i)(?<![0-9A-Z_.:%-])[0-9A-F:.]*:[0-9A-F:.]*[0-9A-F:](?:%[0-9A-Z_.-]+)?(?![0-9A-Z_:%-]|\.[0-9A-F])'
+        Ipv4Candidate      = [regex]'(?i)(?<![0-9A-Z_.])(?:\d{1,3}\.){3}\d{1,3}(?![0-9A-Z_]|\.[0-9])'
+    }
+
     $tokenMaps = @{}
     $tokenCounters = @{}
     foreach ($category in @('HOST', 'USER', 'IP', 'MAC', 'ID')) {
@@ -106,12 +129,14 @@ function New-WdtRedactionContext {
     }
 
     return [pscustomobject][ordered]@{
-        ComputerName  = $ComputerName
-        UserName      = $UserName
-        UserDomain    = $UserDomain
-        UserProfile   = $UserProfile
-        TokenMaps     = $tokenMaps
-        TokenCounters = $tokenCounters
+        ComputerName    = $ComputerName
+        UserName        = $UserName
+        UserDomain      = $UserDomain
+        UserProfile     = $UserProfile
+        Patterns        = $patterns
+        LiteralPatterns = @{}
+        TokenMaps       = $tokenMaps
+        TokenCounters   = $tokenCounters
     }
 }
 
@@ -147,16 +172,11 @@ function Protect-WdtRegexMatches {
         [ValidateSet('HOST', 'USER', 'IP', 'MAC', 'ID')]
         [string]$Category,
 
-        [Parameter(Mandatory = $true)][System.Text.RegularExpressions.Regex]$Regex,
+        [Parameter(Mandatory = $true)][System.Text.RegularExpressions.MatchCollection]$RegexMatches,
         [string]$CaptureGroupName,
         [scriptblock]$Validator,
         [scriptblock]$TokenValueSelector
     )
-
-    $regexMatches = $Regex.Matches($Text)
-    if ($regexMatches.Count -eq 0) {
-        return $Text
-    }
 
     $builder = New-Object System.Text.StringBuilder
     $nextIndex = 0
@@ -232,11 +252,14 @@ function Protect-WdtLiteralValue {
         $pattern = '{0}(?=$|[\\/])' -f $pattern
     }
 
-    $regex = New-Object System.Text.RegularExpressions.Regex(
-        $pattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
-    return Protect-WdtRegexMatches -Text $Text -Context $Context -Category $Category -Regex $regex -Validator $Validator -TokenValueSelector $TokenValueSelector
+    if (-not $Context.LiteralPatterns.ContainsKey($pattern)) {
+        $Context.LiteralPatterns[$pattern] = New-Object System.Text.RegularExpressions.Regex(
+            $pattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+        )
+    }
+    $hits = $Context.LiteralPatterns[$pattern].Matches($Text)
+    if ($hits.Count -eq 0) { return $Text }
+    return Protect-WdtRegexMatches -Text $Text -Context $Context -Category $Category -RegexMatches $hits -Validator $Validator -TokenValueSelector $TokenValueSelector
 }
 
 function Test-WdtDiagnosticNameMatch {
@@ -350,12 +373,14 @@ function Protect-WdtText {
         return $Text
     }
 
+    $patterns = $Context.Patterns
     $protectedText = Protect-WdtCommandLineSecrets -Text $Text
 
     # Protect the whole address before a known user can replace only its local part.
-    $emailPattern = '(?<![A-Z0-9.!#$%&''*+/=?^_`{|}~-])[A-Z0-9.!#$%&''*+/=?^_`{|}~-]+@(?:[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?\.)+[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?![A-Z0-9_-])'
-    $emailRegex = New-Object System.Text.RegularExpressions.Regex($emailPattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category USER -Regex $emailRegex
+    $hits = $patterns.Email.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category USER -RegexMatches $hits
+    }
 
     # These configuration payloads can identify private infrastructure even when
     # they contain no known machine name or IP. Tokens represent opaque values.
@@ -364,17 +389,20 @@ function Protect-WdtText {
         return -not [string]::IsNullOrWhiteSpace($Candidate) -and
             $Candidate.Trim() -notmatch '^(?:None|Unavailable|NotTested|Unknown|<(?:HOST|ID)-\d+>)$'
     }
-    $dnsFieldPattern = '(?im)(?:^|;)[ \t]*DNS[ \t]*(?:suffix|search[ \t]*list)[ \t]*[:=][ \t]*(?<WdtValue>[^\r\n]*?)[ \t]*\r?$'
-    $dnsFieldRegex = New-Object System.Text.RegularExpressions.Regex($dnsFieldPattern)
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category HOST -Regex $dnsFieldRegex -CaptureGroupName 'WdtValue' -Validator $networkValueValidator
-    $proxyFieldPattern = '(?im)(?:^|;)[ \t]*(?:Proxy[ \t]*server|Auto[ \t]*config[ \t]*URL)[ \t]*[:=][ \t]*(?<WdtValue>[^\r\n]*?)[ \t]*\r?$'
-    $proxyFieldRegex = New-Object System.Text.RegularExpressions.Regex($proxyFieldPattern)
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -Regex $proxyFieldRegex -CaptureGroupName 'WdtValue' -Validator $networkValueValidator
+    $hits = $patterns.DnsField.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category HOST -RegexMatches $hits -CaptureGroupName 'WdtValue' -Validator $networkValueValidator
+    }
+    $hits = $patterns.ProxyField.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -RegexMatches $hits -CaptureGroupName 'WdtValue' -Validator $networkValueValidator
+    }
     # The network collector tags raw netsh lines/errors so protection does not
     # depend on the display language or on interpreting the proxy configuration.
-    $winHttpDetailPattern = '(?im)\bWinHTTP proxy details:[ \t]*(?<WdtValue>[^\r\n]*?)[ \t]*\r?$'
-    $winHttpDetailRegex = New-Object System.Text.RegularExpressions.Regex($winHttpDetailPattern)
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -Regex $winHttpDetailRegex -CaptureGroupName 'WdtValue' -Validator $networkValueValidator
+    $hits = $patterns.WinHttpDetail.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -RegexMatches $hits -CaptureGroupName 'WdtValue' -Validator $networkValueValidator
+    }
 
     # A known profile prefix shares the current user's token.
     $profileTokenValueSelector = {
@@ -388,18 +416,11 @@ function Protect-WdtText {
     }
     $protectedText = Protect-WdtLiteralValue -Text $protectedText -Context $Context -Category USER -Value $Context.UserProfile -UsePathBoundary -TokenValueSelector $profileTokenValueSelector
 
-    $userProfilePattern = '(?:[A-Z]:)?[\\/](?:Users|Documents and Settings)[\\/](?<WdtValue>[^\\/\r\n:]+)(?=$|[\\/])'
-    $userProfileRegex = New-Object System.Text.RegularExpressions.Regex(
-        $userProfilePattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category USER -Regex $userProfileRegex -CaptureGroupName 'WdtValue'
+    $hits = $patterns.UserProfile.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category USER -RegexMatches $hits -CaptureGroupName 'WdtValue'
+    }
 
-    $userFieldPattern = '(?im)(?:^|;)\s*(?:InstalledBy|UserName|RunAs|Owner|Account|User)\s*[:=]\s*(?<WdtValue>[^;\r\n]*?)\s*(?=;|$)'
-    $userFieldRegex = New-Object System.Text.RegularExpressions.Regex(
-        $userFieldPattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
     $identityValueValidator = {
         param([string]$Candidate)
         return -not [string]::IsNullOrWhiteSpace($Candidate) -and $Candidate -notmatch '^\s*<(?:USER|HOST)-\d+>\s*$'
@@ -414,13 +435,11 @@ function Protect-WdtText {
 
         return $normalized
     }
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category USER -Regex $userFieldRegex -CaptureGroupName 'WdtValue' -Validator $identityValueValidator -TokenValueSelector $userTokenValueSelector
+    $hits = $patterns.UserField.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category USER -RegexMatches $hits -CaptureGroupName 'WdtValue' -Validator $identityValueValidator -TokenValueSelector $userTokenValueSelector
+    }
 
-    $hostFieldPattern = '(?im)(?:^|;)\s*(?:PSComputerName|ComputerName|Computer Name|HostName|Host Name|MachineName|Machine Name|System Name|CSName|Computer|Host)\s*[:=]\s*(?<WdtValue>[^;\r\n]*?)\s*(?=;|$)'
-    $hostFieldRegex = New-Object System.Text.RegularExpressions.Regex(
-        $hostFieldPattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
     $hostTokenValueSelector = {
         param([string]$Candidate)
 
@@ -433,7 +452,10 @@ function Protect-WdtText {
 
         return $normalized
     }
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category HOST -Regex $hostFieldRegex -CaptureGroupName 'WdtValue' -Validator $identityValueValidator -TokenValueSelector $hostTokenValueSelector
+    $hits = $patterns.HostField.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category HOST -RegexMatches $hits -CaptureGroupName 'WdtValue' -Validator $identityValueValidator -TokenValueSelector $hostTokenValueSelector
+    }
 
     if (-not [string]::IsNullOrWhiteSpace($Context.UserDomain) -and -not [string]::IsNullOrWhiteSpace($Context.UserName)) {
         $qualifiedUserName = '{0}\{1}' -f $Context.UserDomain, $Context.UserName
@@ -448,27 +470,20 @@ function Protect-WdtText {
         $protectedText = Protect-WdtKnownIdentityValue -Text $protectedText -Context $Context -Category HOST -Value $Context.ComputerName -TokenValueSelector $hostTokenValueSelector
     }
 
-    $uncHostPattern = '\\\\(?<WdtValue>[^\\/\s]+)(?=\\)'
-    $uncHostRegex = New-Object System.Text.RegularExpressions.Regex(
-        $uncHostPattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
     $uncHostValidator = {
         param([string]$Candidate)
         return -not [string]::IsNullOrWhiteSpace($Candidate) -and $Candidate -notin @('?', '.', 'localhost') -and $Candidate -notmatch '^<HOST-\d+>$'
     }
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category HOST -Regex $uncHostRegex -CaptureGroupName 'WdtValue' -Validator $uncHostValidator -TokenValueSelector $hostTokenValueSelector
+    $hits = $patterns.UncHost.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category HOST -RegexMatches $hits -CaptureGroupName 'WdtValue' -Validator $uncHostValidator -TokenValueSelector $hostTokenValueSelector
+    }
 
     $macTokenValueSelector = {
         param([string]$Candidate)
         return (($Candidate.Trim()) -replace '[-:.]', '').ToUpperInvariant()
     }
 
-    $macFieldPattern = '(?im)(?:^|;)\s*(?:MAC|MACAddress|MAC Address|PhysicalAddress|Physical Address)\s*[:=]\s*(?<WdtValue>[^;\r\n]*?)\s*(?=;|$)'
-    $macFieldRegex = New-Object System.Text.RegularExpressions.Regex(
-        $macFieldPattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
     $macFieldValidator = {
         param([string]$Candidate)
 
@@ -479,46 +494,35 @@ function Protect-WdtText {
 
         return $normalized -match '^(?:[0-9A-F]{2}(?:-[0-9A-F]{2}){5}|[0-9A-F]{2}(?::[0-9A-F]{2}){5}|[0-9A-F]{4}(?:\.[0-9A-F]{4}){2}|[0-9A-F]{2}(?:-[0-9A-F]{2}){7}|[0-9A-F]{2}(?::[0-9A-F]{2}){7}|[0-9A-F]{4}(?:\.[0-9A-F]{4}){3})$'
     }
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category MAC -Regex $macFieldRegex -CaptureGroupName 'WdtValue' -Validator $macFieldValidator -TokenValueSelector $macTokenValueSelector
+    $hits = $patterns.MacField.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category MAC -RegexMatches $hits -CaptureGroupName 'WdtValue' -Validator $macFieldValidator -TokenValueSelector $macTokenValueSelector
+    }
 
-    $macPattern = '(?<![0-9A-F:-])(?:[0-9A-F]{2}(?:-[0-9A-F]{2}){5}|[0-9A-F]{2}(?::[0-9A-F]{2}){5}|[0-9A-F]{4}(?:\.[0-9A-F]{4}){2})(?![0-9A-F:-])'
-    $macRegex = New-Object System.Text.RegularExpressions.Regex(
-        $macPattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category MAC -Regex $macRegex -TokenValueSelector $macTokenValueSelector
+    $hits = $patterns.Mac.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category MAC -RegexMatches $hits -TokenValueSelector $macTokenValueSelector
+    }
 
-    $deviceIdPattern = '(?<![A-Z0-9_])(?<WdtValue>(?:PCI|USB|HID|SCSI|IDE|SWD|ACPI|BTH|BTHENUM|DISPLAY|STORAGE|WPDBUSENUM|ROOT|HTREE|VMBUS|UMB|UEFI)\\[^\s,;]*[A-Z0-9_&*#{}\\%+-])(?![A-Z0-9_&*#{}\\%+-])'
-    $deviceIdRegex = New-Object System.Text.RegularExpressions.Regex(
-        $deviceIdPattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -Regex $deviceIdRegex -CaptureGroupName 'WdtValue'
+    $hits = $patterns.DeviceId.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -RegexMatches $hits -CaptureGroupName 'WdtValue'
+    }
 
-    $labelledDeviceIdPattern = '(?im)^\s*(?:DeviceId|Device ID|PNPDeviceID|InstanceId|Instance ID|HardwareId|Hardware ID)\s*:\s*(?<WdtValue>[^\r\n]*?)\s*$'
-    $labelledDeviceIdRegex = New-Object System.Text.RegularExpressions.Regex(
-        $labelledDeviceIdPattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
     $identifierValueValidator = {
         param([string]$Candidate)
         return -not [string]::IsNullOrWhiteSpace($Candidate) -and $Candidate -notmatch '^\s*<ID-\d+>\s*$'
     }
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -Regex $labelledDeviceIdRegex -CaptureGroupName 'WdtValue' -Validator $identifierValueValidator
+    $hits = $patterns.LabelledDeviceId.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -RegexMatches $hits -CaptureGroupName 'WdtValue' -Validator $identifierValueValidator
+    }
 
-    $sidPattern = 'S-\d-\d+(?:-\d+)+(?![0-9-])'
-    $sidRegex = New-Object System.Text.RegularExpressions.Regex(
-        $sidPattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -Regex $sidRegex
+    $hits = $patterns.Sid.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -RegexMatches $hits
+    }
 
-    $guidValuePattern = '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}'
-    $guidPattern = '(?<![0-9A-F])(?:\{' + $guidValuePattern + '\}|\(' + $guidValuePattern + '\)|' + $guidValuePattern + ')(?![0-9A-F])'
-    $guidRegex = New-Object System.Text.RegularExpressions.Regex(
-        $guidPattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
     $guidTokenValueSelector = {
         param([string]$Candidate)
 
@@ -529,20 +533,16 @@ function Protect-WdtText {
 
         return $Candidate
     }
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -Regex $guidRegex -TokenValueSelector $guidTokenValueSelector
+    $hits = $patterns.Guid.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -RegexMatches $hits -TokenValueSelector $guidTokenValueSelector
+    }
 
-    $volumeLabelPattern = '(?m)^\s*(?:VolumeLabel|Volume Label|Label)\s*:\s*(?<WdtValue>[^\r\n]*?)\s*$'
-    $volumeLabelRegex = New-Object System.Text.RegularExpressions.Regex(
-        $volumeLabelPattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -Regex $volumeLabelRegex -CaptureGroupName 'WdtValue' -Validator $identifierValueValidator
+    $hits = $patterns.VolumeLabel.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category ID -RegexMatches $hits -CaptureGroupName 'WdtValue' -Validator $identifierValueValidator
+    }
 
-    $ipv6CandidatePattern = '(?<![0-9A-Z_.:%-])[0-9A-F:.]*:[0-9A-F:.]*[0-9A-F:](?:%[0-9A-Z_.-]+)?(?![0-9A-Z_:%-]|\.[0-9A-F])'
-    $ipv6CandidateRegex = New-Object System.Text.RegularExpressions.Regex(
-        $ipv6CandidatePattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
     $ipv6Validator = {
         param([string]$Candidate)
 
@@ -563,7 +563,10 @@ function Protect-WdtText {
 
         return $Candidate
     }
-    $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category IP -Regex $ipv6CandidateRegex -Validator $ipv6Validator -TokenValueSelector $ipTokenValueSelector
+    $hits = $patterns.Ipv6Candidate.Matches($protectedText)
+    if ($hits.Count) {
+        $protectedText = Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category IP -RegexMatches $hits -Validator $ipv6Validator -TokenValueSelector $ipTokenValueSelector
+    }
 
     # Only the exact numeric GPU version field can resemble a standalone IPv4
     # address. Never exempt free text, event messages or other output streams.
@@ -571,11 +574,6 @@ function Protect-WdtText {
         return $protectedText
     }
 
-    $ipv4CandidatePattern = '(?<![0-9A-Z_.])(?:\d{1,3}\.){3}\d{1,3}(?![0-9A-Z_]|\.[0-9])'
-    $ipv4CandidateRegex = New-Object System.Text.RegularExpressions.Regex(
-        $ipv4CandidatePattern,
-        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
-    )
     $ipv4Validator = {
         param([string]$Candidate)
 
@@ -586,7 +584,11 @@ function Protect-WdtText {
 
         return $address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork
     }
-    return Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category IP -Regex $ipv4CandidateRegex -Validator $ipv4Validator -TokenValueSelector $ipTokenValueSelector
+    $hits = $patterns.Ipv4Candidate.Matches($protectedText)
+    if ($hits.Count) {
+        return Protect-WdtRegexMatches -Text $protectedText -Context $Context -Category IP -RegexMatches $hits -Validator $ipv4Validator -TokenValueSelector $ipTokenValueSelector
+    }
+    return $protectedText
 }
 
 function ConvertTo-WdtSingleLineText {

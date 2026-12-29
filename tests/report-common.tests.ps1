@@ -106,6 +106,7 @@ $redactionContext = New-WdtRedactionContext `
     -UserName 'Alice' `
     -UserDomain 'CONTOSO' `
     -UserProfile 'C:\Users\Alice'
+$originalIpPattern = $redactionContext.Patterns.Ipv4Candidate
 $redactionFixture = @'
 Host: WORKSTATION-42
 User: CONTOSO\Alice
@@ -131,6 +132,9 @@ CommandLine: Alice.exe --token secret-value
 '@
 
 $protectedFixture = Protect-WdtText -Text $redactionFixture -Context $redactionContext
+Assert-True ([object]::ReferenceEquals($originalIpPattern, $redactionContext.Patterns.Ipv4Candidate)) 'Report patterns must be reused.'
+Assert-True ($redactionContext.LiteralPatterns.Count -gt 0) 'Known identities should reuse literal expressions.'
+Assert-Equal 0 (New-WdtRedactionContext).LiteralPatterns.Count 'Identity expressions must not carry over to another report.'
 foreach ($sensitiveValue in @(
     'CONTOSO\Alice',
     'C:\Users\Alice',

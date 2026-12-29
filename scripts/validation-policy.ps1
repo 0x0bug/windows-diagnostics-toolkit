@@ -919,6 +919,11 @@ function Get-WdtMemberSafetyIssue {
                 ($pathVariable -ceq 'markdownReportPath' -and $linesVariable -ceq 'markdownLines')
             if ($isReportPair -and $MemberAst.Arguments[2].Extent.Text -ceq '[System.Text.Encoding]::UTF8') { return }
         }
+        if ($typeName -ceq 'System.Diagnostics.Stopwatch' -and $member -ceq 'StartNew' -and $argumentCount -eq 0) {
+            $caller = Get-WdtEnclosingFunctionName $MemberAst
+            if ($caller -ceq 'Invoke-WdtReport' -and (Test-WdtEntrypointPath $ScriptPath $RepositoryRoot)) { return }
+            if ($caller -ceq 'Get-ScheduledTaskInventory' -and (Test-WdtScriptPath $ScriptPath $RepositoryRoot 'modules\services\diagnostic.ps1')) { return }
+        }
         if ((Test-WdtProcessRunnerPath $ScriptPath $RepositoryRoot) -and
             (($typeName -eq 'System.Diagnostics.Process' -and $member -eq 'GetProcessById' -and (Get-WdtEnclosingFunctionName $MemberAst) -ceq 'Stop-WdtProcessTree') -or
              ($typeName -eq 'System.Diagnostics.Stopwatch' -and $member -eq 'StartNew' -and (Get-WdtEnclosingFunctionName $MemberAst) -in @('Invoke-DiagnosticScript', 'Stop-WdtProcessTree')))) { return }

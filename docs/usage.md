@@ -322,6 +322,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
   -File .\Invoke-WindowsDiagnostics.ps1 -All -PrivacyMode -ExportMarkdown
 ```
 
+Combined TXT and Markdown reports end with stage timings in milliseconds. Collection includes launching and waiting for the selected modules. Protection includes URL credential filtering and optional Privacy Mode. Snapshot timing appears only with `-SaveSnapshot`. Formatting measures the current report format before writing the file. These measurements exclude setup and some file I/O, so their sum can differ from total elapsed time.
+
 ### Output directory
 
 CLI reports default to the current directory. The TUI defaults to the
@@ -530,7 +532,9 @@ pwsh -NoProfile -File .\scripts\crash-hang-diagnostics.ps1 `
 
 Reads and groups recent Critical and Error events from the System and Application logs. Groups include provider, Event ID, level, count, first and last occurrence, and one representative message.
 
-The default lookback is 24 hours. An event's Critical or Error level alone does not create a finding; most events remain context. Findings come only from a small documented high-signal subset. An individual unavailable query remains context; `EVENT_LOG_ASSESSMENT_UNAVAILABLE` appears only when the System log, Application log, and high-signal query are all unavailable. Two independent WHEA queries collect up to 20 critical/error events and up to 20 warnings. A burst of warnings cannot displace an older error from the summary. Only critical/error events can create a WHEA finding. Each query reports its own limit or availability issue. Event logs do not establish which physical component failed. The WHEA section is supplementary text, not an extension of the existing structured snapshot or incident schema.
+The default lookback is 24 hours. Most Critical and Error events remain context. The dedicated System log queries each retain up to 128 records for their ID and severity (Kernel-Power 41 critical and NTFS 55 error), then verify the provider. Partial history identifies capped IDs. `EVENT_LOG_ASSESSMENT_UNAVAILABLE` appears only when the System log, Application log, and both dedicated signal queries are unavailable.
+
+Two independent WHEA queries collect up to 20 critical/error events and up to 20 warnings. A burst of warnings cannot displace an older error from the summary. Only critical/error events can create a WHEA finding. Each query reports its own limit or availability issue. Event logs do not establish which physical component failed. The WHEA section is supplementary text, not an extension of the existing structured snapshot or incident schema.
 
 ```powershell
 .\Invoke-WindowsDiagnostics.ps1 -Events
@@ -541,7 +545,9 @@ pwsh -NoProfile -File .\scripts\event-log-check.ps1
 
 Checks service states, startup entries, and scheduled tasks. The main wrapper enables both optional inventories so the title matches the work performed. Startup entries include registry `Run` sources in both registry views plus the user and common Startup folders. Each row reports `State`, `State source`, `Source type`, `Location`, `Name`, and `Startup Command Line`. A registered entry is not necessarily active: only recognized `StartupApproved` records are reported as `Enabled` or `Disabled`; missing, malformed, inaccessible, or unknown records remain `Unknown` and do not create findings.
 
-`Auto + Stopped` alone is displayed as `Indeterminate`, because trigger-start, delayed, conditional, and intentionally idle services can be stopped normally. Pending states are suspicious context; findings require a stronger signal such as an actionable service exit code or the explicitly documented critical RPC service being disabled. Exit code `1077` (not started since boot) remains context. An unavailable core `Win32_Service` inventory creates `SERVICE_INVENTORY_UNAVAILABLE`; unavailable startup entries and scheduled tasks remain context. Scheduled task results distinguish zero, not-yet-run (0x00041303), other documented lifecycle states, unknown results and nonzero results to review. Routine lifecycle entries are counted without listing every task; other nonzero results are retained as context, not automatically classified as a system fault.
+`Auto + Stopped` alone is displayed as `Indeterminate`, because trigger-start, delayed, conditional, and intentionally idle services can be stopped normally. Pending states are suspicious context; findings require a stronger signal such as an actionable service exit code or the explicitly documented critical RPC service being disabled. Exit code `1077` (not started since boot) remains context. An unavailable core `Win32_Service` inventory creates `SERVICE_INVENTORY_UNAVAILABLE`; unavailable startup entries and scheduled tasks remain context. Scheduled task results distinguish zero, not-yet-run (0x00041303), other documented lifecycle states, unknown results and nonzero results to review. Routine lifecycle entries are counted without listing every task. Other nonzero results remain context.
+
+Scheduled task detail collection uses batches of 32 when pipeline input is available. Missing or ambiguous results get individual lookups. A 10-second budget stops new batches and retries, and the report lists how many tasks were skipped. An in-progress Windows call can finish after the budget. The module timeout still applies. The standalone `-MaxItems` setting limits displayed rows only.
 
 ```powershell
 .\Invoke-WindowsDiagnostics.ps1 -Services
@@ -559,7 +565,7 @@ pwsh -NoProfile -File .\scripts\services-check.ps1 `
 
 Reads Windows version, recent installed updates, reboot indicators, update-related service context, and confirmed Windows Update installation or download failures. Matching failures are grouped with timestamp range, source, Event ID, update identifier or title, error code, and count.
 
-The default failure lookback is 30 days. A stopped update-related service does not create a warning by itself because Windows can start manual and trigger-start services only when needed. A finding requires a confirmed recent failure, an update-specific pending reboot indicator, or an explicitly unavailable core update infrastructure state. Individual source failures remain context; `WINDOWS_UPDATE_ASSESSMENT_UNAVAILABLE` appears only when both failure logs, service inventory, and both update-specific reboot checks are unavailable.
+The default failure lookback is 30 days. WDT retains up to 500 matching events per channel independently of the displayed group limit. A capped channel is marked in the report and as partial in structured data. Counts and first/last timestamps describe the collected sample. A stopped update-related service does not create a warning by itself because Windows can start manual and trigger-start services only when needed. A finding requires a confirmed recent failure, an update-specific pending reboot indicator, or an explicitly unavailable core update infrastructure state. Individual source failures remain context; `WINDOWS_UPDATE_ASSESSMENT_UNAVAILABLE` appears only when both failure logs, service inventory, and both update-specific reboot checks are unavailable.
 
 ```powershell
 .\Invoke-WindowsDiagnostics.ps1 -Updates
@@ -575,7 +581,7 @@ This signal-quality update removes generic-severity findings and consolidates so
 | Previous code | Current behavior or code |
 |---|---|
 | `RECENT_CRITICAL_EVENTS`, `RECENT_ERROR_EVENTS` | Generic events are context; documented matches use `EVENT_UNEXPECTED_SHUTDOWN` or `EVENT_FILE_SYSTEM_CORRUPTION` |
-| `EVENT_LOG_SOURCE_UNAVAILABLE` | `EVENT_LOG_ASSESSMENT_UNAVAILABLE` only when System, Application, and the high-signal query are all unavailable; individual failures are context |
+| `EVENT_LOG_SOURCE_UNAVAILABLE` | `EVENT_LOG_ASSESSMENT_UNAVAILABLE` only when System, Application, and both dedicated signal queries are unavailable; individual failures are context |
 | `WINDOWS_UPDATE_EVENT_ISSUES` | `WINDOWS_UPDATE_INSTALL_FAILURE` or `WINDOWS_UPDATE_DOWNLOAD_FAILURE` |
 | `WINDOWS_UPDATE_SERVICE_ISSUES` | `WINDOWS_UPDATE_INFRASTRUCTURE_UNAVAILABLE` only for the core-service rule |
 | `WINDOWS_UPDATE_SOURCE_UNAVAILABLE` | `WINDOWS_UPDATE_ASSESSMENT_UNAVAILABLE` only when both failure logs, service inventory, and update-specific reboot checks are all unavailable; individual failures are context |
