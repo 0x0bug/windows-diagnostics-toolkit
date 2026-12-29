@@ -50,6 +50,153 @@ function Get-CimData {
     }
 }
 
+function Get-DisplayAdapterSource {
+    param(
+        [Parameter(Mandatory = $true)][string]$ClassName,
+        [Parameter(Mandatory = $true)][string[]]$Properties,
+        [string]$Filter
+    )
+
+    # Read only requested display fields and bound each inventory. Do not
+    # emit provider error text: it can contain device instance identifiers.
+    $rows = New-Object System.Collections.Generic.List[object]
+    $state = 'Complete'
+    try {
+        if ($Filter) {
+            Get-CimInstance -ClassName $ClassName -Filter $Filter -Property $Properties -OperationTimeoutSec 5 -ErrorAction Stop -WarningAction SilentlyContinue |
+                Select-Object -First 65 | ForEach-Object { $rows.Add($_) }
+        }
+        else {
+            Get-CimInstance -ClassName $ClassName -Property $Properties -OperationTimeoutSec 5 -ErrorAction Stop -WarningAction SilentlyContinue |
+                Select-Object -First 65 | ForEach-Object { $rows.Add($_) }
+        }
+    }
+    catch {
+        $state = if ($rows.Count -gt 0) { 'Partial' } else { 'Unavailable' }
+    }
+
+    if ($rows.Count -gt 64) { $state = 'Capped' }
+    return [pscustomobject]@{ Name = $ClassName; State = $state; Rows = @($rows.ToArray() | Select-Object -First 64) }
+}
+
+function Get-DisplayAdapterText {
+    param([string]$Value)
+
+    $text = ($Value -replace '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', ' ').Trim()
+    # A provider can return a PnP path as a name when no friendly name is available.
+    if ($text -and $text -notmatch '\\') { return $text }
+}
+
+function Get-DisplayAdapterProblemCode {
+    param([string]$Value)
+
+    if ($Value -match '^[0-9]{1,10}$' -and [uint64]$Value -le [uint32]::MaxValue) {
+        return [uint32]$Value
+    }
+}
+
+function Get-DisplayAdapterInventory {
+    $classGuid = '{4d36e968-e325-11ce-bfc1-08002be10318}'
+    $pnp = Get-DisplayAdapterSource -ClassName 'Win32_PnPEntity' -Filter "ClassGuid='$classGuid'" -Properties Name, DeviceID, PNPDeviceID, Present, ConfigManagerErrorCode
+    $video = Get-DisplayAdapterSource -ClassName 'Win32_VideoController' -Properties Name, PNPDeviceID, DriverVersion, ConfigManagerErrorCode
+    $drivers = Get-DisplayAdapterSource -ClassName 'Win32_PnPSignedDriver' -Filter "ClassGuid='$classGuid' OR DeviceClass='DISPLAY'" -Properties DeviceID, DriverProviderName, DriverVersion
+
+    # Correlate by device instance, since multiple adapters can share a friendly name.
+    $byInstanceId = @{}
+    $adapters = New-Object System.Collections.Generic.List[object]
+    foreach ($device in $pnp.Rows) {
+        $instanceId = [string]$device.DeviceID
+        if (-not $instanceId) { $instanceId = [string]$device.PNPDeviceID }
+        if ($instanceId -and $byInstanceId.ContainsKey($instanceId)) { continue }
+
+        $presence = 'Presence unknown'
+        if ($device.Present -is [bool]) {
+            $presence = if ($device.Present) { 'Present' } else { 'Previously enumerated / non-present' }
+        }
+        $adapter = [pscustomobject]@{
+            Name           = Get-DisplayAdapterText $device.Name
+            Presence       = $presence
+            DriverProvider = $null
+            DriverVersion  = $null
+            ProblemCode    = Get-DisplayAdapterProblemCode $device.ConfigManagerErrorCode
+        }
+        $adapters.Add($adapter)
+        if ($instanceId) { $byInstanceId[$instanceId] = $adapter }
+    }
+
+    foreach ($controller in $video.Rows) {
+        $instanceId = [string]$controller.PNPDeviceID
+        $adapter = if ($instanceId) { $byInstanceId[$instanceId] }
+        if ($null -eq $adapter) {
+            $adapter = [pscustomobject]@{
+                Name           = $null
+                Presence       = 'Presence unknown'
+                DriverProvider = $null
+                DriverVersion  = $null
+                ProblemCode    = $null
+            }
+            $adapters.Add($adapter)
+            if ($instanceId) { $byInstanceId[$instanceId] = $adapter }
+        }
+        if (-not $adapter.Name) { $adapter.Name = Get-DisplayAdapterText $controller.Name }
+        if (-not $adapter.DriverVersion) { $adapter.DriverVersion = Get-DisplayAdapterText $controller.DriverVersion }
+        if ($null -eq $adapter.ProblemCode) { $adapter.ProblemCode = Get-DisplayAdapterProblemCode $controller.ConfigManagerErrorCode }
+    }
+
+    foreach ($group in @($drivers.Rows | Where-Object { $_.DeviceID } | Group-Object -Property DeviceID)) {
+        $adapter = $byInstanceId[$group.Name]
+        # Leave ambiguous driver records unresolved for this instance.
+        if ($null -eq $adapter -or $drivers.State -ne 'Complete' -or $group.Count -ne 1) { continue }
+
+        $driver = $group.Group[0]
+        $adapter.DriverProvider = Get-DisplayAdapterText $driver.DriverProviderName
+        $version = Get-DisplayAdapterText $driver.DriverVersion
+        if ($version) { $adapter.DriverVersion = $version }
+    }
+
+    return [pscustomobject]@{ Adapters = $adapters.ToArray(); Sources = @($pnp, $video, $drivers) }
+}
+
+function Write-DisplayAdapterInventory {
+    $inventory = Get-DisplayAdapterInventory
+
+    Write-Section 'Graphics Adapters'
+    foreach ($source in $inventory.Sources) {
+        Write-Host ('{0}: {1} ({2} records)' -f $source.Name, $source.State, $source.Rows.Count)
+    }
+
+    if ($inventory.Adapters.Count -eq 0) {
+        if ($inventory.Sources[0].State -eq 'Complete' -and $inventory.Sources[1].State -eq 'Complete') {
+            Write-Host 'No display adapter records returned by Windows.'
+        }
+        else {
+            Write-Host 'No display adapter records available from the collected sources.'
+            Write-WdtFinding -Severity 'WARN' -Code 'SYSTEM_GPU_UNAVAILABLE' -Message 'Graphics adapter inventory could not be completed.' -Evidence 'Sources: Win32_PnPEntity, Win32_VideoController'
+        }
+        return
+    }
+
+    Write-Host 'Device status codes are context; see Device Manager Problems for confirmed selected findings.'
+    foreach ($presence in @('Present', 'Previously enumerated / non-present', 'Presence unknown')) {
+        $adapters = @($inventory.Adapters | Where-Object { $_.Presence -eq $presence } | Sort-Object -Property Name)
+        Write-Host ''
+        Write-Host ('{0}: {1} reported' -f $presence, $adapters.Count)
+        foreach ($adapter in $adapters) {
+            $name = if ($adapter.Name) { $adapter.Name } else { 'Unnamed display adapter' }
+            $provider = if ($adapter.DriverProvider) { $adapter.DriverProvider } else { 'Unknown' }
+            $version = if ($adapter.DriverVersion) { $adapter.DriverVersion } else { 'Unknown' }
+            $code = if ($null -ne $adapter.ProblemCode) { $adapter.ProblemCode } else { 'Unknown' }
+            Write-Host ('  GPU             : {0}' -f $name)
+            Write-Host ('  Driver provider : {0}' -f $provider)
+            Write-Host ('  Driver version  : {0}' -f $version)
+            Write-Host ('  Problem code    : {0}' -f $code)
+
+            # The existing Device Manager context below owns problem findings;
+            # do not count graphics problems twice or flag disabled/absent devices.
+        }
+    }
+}
+
 function Convert-CimDateTime {
     param([object]$Value)
 
@@ -98,7 +245,8 @@ function Get-PnpProblemContext {
             $otherCount++
             continue
         }
-        $name = if ([string]::IsNullOrWhiteSpace([string]$device.Name)) { 'Unknown device' } else { ([string]$device.Name -replace '\s+', ' ').Trim() }
+        $name = ([string]$device.Name -replace '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', ' ').Trim()
+        if (-not $name -or $name -match '\\') { $name = 'Unknown device' }
         $problems.Add([pscustomobject]@{ Name = $name; Code = $code })
     }
     return [pscustomobject]@{ Problems = @($problems.ToArray()); OtherCount = $otherCount; UnknownCount = $unknownCount; Capped = ($rows.Count -gt 100); Error = $null }
@@ -141,7 +289,6 @@ if ($dataRequest.Enabled) {
 }
 $computer = Get-CimData -ClassName 'Win32_ComputerSystem'
 $processor = Get-CimData -ClassName 'Win32_Processor' | Select-Object -First 1
-$gpuList = Get-CimData -ClassName 'Win32_VideoController'
 $systemDrive = $env:SystemDrive
 $systemDisk = $null
 
@@ -186,15 +333,7 @@ else {
     Write-WdtFinding -Severity 'WARN' -Code 'SYSTEM_MEMORY_UNAVAILABLE' -Message 'Physical memory details are unavailable.' -Evidence 'Source: Win32_ComputerSystem'
 }
 
-if ($null -ne $gpuList) {
-    foreach ($gpu in $gpuList) {
-        Write-Host ('GPU           : {0}' -f $gpu.Name)
-    }
-}
-else {
-    Write-Host 'GPU           : unavailable'
-    Write-WdtFinding -Severity 'WARN' -Code 'SYSTEM_GPU_UNAVAILABLE' -Message 'Graphics adapter details are unavailable.' -Evidence 'Source: Win32_VideoController'
-}
+Write-DisplayAdapterInventory
 
 Write-Section 'System Drive'
 if ($null -ne $systemDisk) {

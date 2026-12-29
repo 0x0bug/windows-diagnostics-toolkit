@@ -83,7 +83,7 @@ try {
     Assert-Equal 0 @(Get-ChildItem -LiteralPath $practicalOutput -Filter '*.json' -File).Count 'Ordinary practical diagnostics must not create JSON.'
     foreach ($artifact in @($practicalTxt + $practicalMd)) {
         $contents = Get-Content -LiteralPath $artifact.FullName -Raw
-        foreach ($section in @('Device Manager Problems (Context)', 'WHEA Hardware Error Events (Context)', 'Scheduled Task Results (Context)')) {
+        foreach ($section in @('Graphics Adapters', 'Device Manager Problems (Context)', 'WHEA Hardware Error Events (Context)', 'Scheduled Task Results (Context)')) {
             Assert-True ($contents.Contains($section)) "Practical report section missing: $section"
         }
         Assert-True ($contents -notmatch '@@WDT_FINDING@@[a-fA-F0-9]{32}:') 'Practical report leaked an internal finding marker.'

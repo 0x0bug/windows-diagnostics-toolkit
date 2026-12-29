@@ -137,6 +137,14 @@ jobs:
         shell: powershell
         run: .\tests\readme.tests.ps1
 
+      - name: Test display adapter inventory with PowerShell 7
+        shell: pwsh
+        run: .\tests\system-gpu.tests.ps1
+
+      - name: Test display adapter inventory with Windows PowerShell 5.1
+        shell: powershell
+        run: .\tests\system-gpu.tests.ps1
+
       - name: Test Network Context with PowerShell 7
         shell: pwsh
         run: .\tests\network-context.tests.ps1
